@@ -63,7 +63,7 @@
 </head>
 <body>
 <main class="app">
-  <header class="topline"><div class="brand"><span class="brandmark">✓</span> Check-in Studio <span class="tag">签到工作台</span></div><span class="tag">v0.3.2</span></header>
+  <header class="topline"><div class="brand"><span class="brandmark">✓</span> Check-in Studio <span class="tag">签到工作台</span></div><span class="tag">v0.3.3</span></header>
   <section class="hero"><div><div class="eyebrow">ROUTER2API</div><h1>中转站签到</h1><p>账号管理、自动签到、余额查询、API 令牌</p></div><div class="schedule"><small><span class="live"></span>统一签到时间</small><div class="clock">10:10</div><small>UTC+8</small></div></section>
   <nav class="tabs workspace-nav" aria-label="工作台模块"><button id="accountsTab" class="active" aria-pressed="true">签到账号</button><button id="tokensTab" aria-pressed="false">API 令牌</button></nav>
   <section id="accountsPage">
@@ -104,6 +104,8 @@
         <label class="field agent-field" hidden><span>密码</span><input name="password" type="text" autocomplete="off" spellcheck="false"></label>
         <label class="field"><span>User-Agent</span><input name="userAgent" placeholder="选填"></label>
         <label class="field wide"><span>网络路线</span><select name="route"><option value="direct">直连</option><option value="pool">代理池</option></select></label>
+        <label class="field wide pool-field" hidden><span>代理范围</span><select name="poolScope"><option value="all">全部启用订阅与手动节点</option><option value="manual">仅手动节点</option><option value="selected">指定订阅范围</option></select></label>
+        <label class="field wide" id="subscriptionField" hidden><span>订阅 ID</span><textarea name="subscriptionIds" rows="3" spellcheck="false" placeholder="每行一个订阅 ID，也可用逗号分隔"></textarea><small>填写宿主管理的订阅 ID，可加入 manual 使用手动节点。范围内无可用代理时请求失败。</small></label>
         <div class="field wide"><span>统一自动签到时间</span><span>每天 10:10 · UTC+8</span></div>
         <div class="form-switches wide"><label class="toggle"><input type="checkbox" name="enabled" checked>启用账号</label><label class="toggle"><input type="checkbox" name="autoCheckIn">自动签到</label><label class="toggle"><input type="checkbox" name="queryBalance" checked>签到后更新余额</label></div>
       </section>
@@ -152,7 +154,7 @@
 (() => {
   "use strict";
   const $ = selector => document.querySelector(selector), form = $("#accountForm"), editor = $("#editor");
-  const fields = ["label","siteType","authMode","baseUrl","cookie","userId","userAgent","username","password","route","enabled","autoCheckIn","queryBalance"];
+  const fields = ["label","siteType","authMode","baseUrl","cookie","userId","userAgent","username","password","route","subscriptionIds","enabled","autoCheckIn","queryBalance"];
   const authModeOf=value=>value?.authMode??(value?.username&&!value?.cookie||value?.siteType==="AgentRouter"?"password":"cookie");
   const names = {NewAPI:"New API",AnyRouter:"AnyRouter",AgentRouter:"AgentRouter"};
   const defaults = {NewAPI:"",AnyRouter:"https://anyrouter.top",AgentRouter:"https://agentrouter.org"};
@@ -164,6 +166,21 @@
   const time = value => value ? new Date(value).toLocaleString("zh-CN",{hour12:false}) : "尚未执行";
   const api = (method,route,body) => window.Router2API.request(method,route,body);
   const messageText = value => String(value??"");
+  function subscriptionIds(value){
+    if(!Array.isArray(value)||value.length>100)throw Error("subscriptionIds 必须是最多 100 项的字符串数组");
+    const ids=value.map(id=>{
+      if(typeof id!=="string")throw Error("订阅 ID 必须是字符串");
+      const trimmed=id.trim();
+      if(!trimmed||trimmed.length>128||/[\s,\u0000-\u001f\u007f]/.test(trimmed))throw Error("订阅 ID 必须为 1–128 字符且不能包含空白或逗号");
+      return trimmed.toLowerCase();
+    });
+    return [...new Set(ids)].sort();
+  }
+  function routeLabel(account){
+    if(account.route!=="pool")return "直连";
+    const ids=account.subscriptionIds||[];
+    return !ids.length?"代理池 · 全部":ids.length===1&&ids[0]==="manual"?"代理池 · 仅手动":"代理池 · 指定范围("+ids.length+")";
+  }
   function node(tag,cls,text){const item=document.createElement(tag);if(cls)item.className=cls;if(text!==undefined)item.textContent=text;return item}
   function notify(message,bad=false){const toast=$("#toast");toast.textContent=messageText(message);toast.className="toast"+(bad?" bad":"");toast.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.hidden=true,6000)}
   function ask(message){
@@ -191,7 +208,7 @@
     for(const a of shown){
       const card=node("article","account"+(a.available?"":" off"));card.dataset.account=a.id;
       const head=node("div","card-head"),identity=node("div","identity");identity.append(node("div","card-name",a.label),node("div","domain",a.baseUrl||"配置不可用"));head.append(node("div","provider "+(a.siteType||""),a.siteType==="AnyRouter"?"A":a.siteType==="AgentRouter"?"R":"N"),identity,node("span","status-dot"+(a.available?"":" off")));
-      const meta=node("div","card-meta");meta.append(node("span","badge",names[a.siteType]||"未知类型"),node("span","",a.route==="pool"?"代理池":"直连"));
+      const meta=node("div","card-meta");meta.append(node("span","badge",names[a.siteType]||"未知类型"),node("span","",routeLabel(a)));
       const last=a.lastResult,result=node("div","result "+(last?.status||""));result.append(node("div","result-title",a.invalid?"配置不可用":statuses[last?.status]||"尚未签到"));
       if(last?.httpStatus)result.append(node("div","result-time","HTTP "+last.httpStatus));
       if(a.error||last?.message)result.append(node("pre","result-msg",messageText(a.error||last.message)));
@@ -215,10 +232,27 @@
     catch(error){notify(error.message||"读取账号失败",true);if(!accounts.length){const empty=node("div","empty");empty.append(node("strong","","读取账号失败"),node("p","",messageText(error.message||"宿主连接失败")));$("#cards").replaceChildren(empty)}}
     finally{$("#refresh").disabled=false}
   }
-  function emptyConfig(){return{label:"",siteType:"NewAPI",authMode:"cookie",baseUrl:"",cookie:"",userId:"",userAgent:"",username:"",password:"",route:"direct",enabled:true,autoCheckIn:false,queryBalance:true}}
+  function emptyConfig(){return{label:"",siteType:"NewAPI",authMode:"cookie",baseUrl:"",cookie:"",userId:"",userAgent:"",username:"",password:"",route:"direct",subscriptionIds:[],enabled:true,autoCheckIn:false,queryBalance:true}}
   function configOf(account){const value=emptyConfig();for(const key of fields)if(account?.[key]!==undefined)value[key]=account[key];value.authMode=authModeOf(account);return value}
-  function setVisual(value){for(const key of fields){const field=form.elements.namedItem(key);if(field.type==="checkbox")field.checked=value[key];else field.value=value[key]??""}showProvider()}
-  function visual(){const value={};for(const key of fields){const field=form.elements.namedItem(key);value[key]=field.type==="checkbox"?field.checked:field.value}return value}
+  function showPool(){
+    const pool=form.elements.route.value==="pool";
+    document.querySelectorAll(".pool-field").forEach(e=>e.hidden=!pool);
+    $("#subscriptionField").hidden=!pool||form.elements.poolScope.value!=="selected";
+  }
+  function setVisual(value){
+    for(const key of fields){if(key==="subscriptionIds")continue;const field=form.elements.namedItem(key);if(field.type==="checkbox")field.checked=value[key];else field.value=value[key]??""}
+    const ids=subscriptionIds(value.subscriptionIds??[]);
+    form.elements.subscriptionIds.value=ids.join("\n");
+    form.elements.poolScope.value=!ids.length?"all":ids.length===1&&ids[0]==="manual"?"manual":"selected";
+    showProvider();showPool();
+  }
+  function visual(){
+    const value={};for(const key of fields){if(key==="subscriptionIds")continue;const field=form.elements.namedItem(key);value[key]=field.type==="checkbox"?field.checked:field.value}
+    const scope=form.elements.poolScope.value;
+    value.subscriptionIds=scope==="all"?[]:scope==="manual"?["manual"]:subscriptionIds(form.elements.subscriptionIds.value.split(/[,\r\n]+/).map(id=>id.trim()).filter(Boolean));
+    if(scope==="selected"&&!value.subscriptionIds.length)throw Error("请填写至少一个订阅 ID，或明确选择全部代理");
+    return value;
+  }
   function parseConfig(text){
     let value;try{value=JSON.parse(text)}catch{throw Error("JSON 语法错误，请检查引号、逗号和括号")}
     if(!value||typeof value!=="object"||Array.isArray(value))throw Error("请导入单账号 JSON 对象");
@@ -226,7 +260,8 @@
     const unknown=Object.keys(value).filter(key=>!fields.includes(key));if(unknown.length)throw Error("包含不支持的配置字段："+unknown.join("、"));
     const merged={...emptyConfig(),...value};if(!names[merged.siteType])throw Error("siteType 只能是 NewAPI、AnyRouter 或 AgentRouter");
     merged.authMode=authModeOf(value);if(!["cookie","password"].includes(merged.authMode))throw Error("authMode 只能是 cookie 或 password");
-    for(const key of fields){if(typeof merged[key]!==(["enabled","autoCheckIn","queryBalance"].includes(key)?"boolean":"string"))throw Error(key+" 类型不正确")}
+    for(const key of fields){if(key!=="subscriptionIds"&&typeof merged[key]!==(["enabled","autoCheckIn","queryBalance"].includes(key)?"boolean":"string"))throw Error(key+" 类型不正确")}
+    merged.subscriptionIds=subscriptionIds(merged.subscriptionIds);
     return merged;
   }
   function current(){return mode==="json"?parseConfig($("#jsonText").value):visual()}
@@ -255,6 +290,8 @@
   });
   form.elements.siteType.addEventListener("change",()=>{const type=form.elements.siteType.value;form.elements.authMode.value=type==="AgentRouter"?"password":"cookie";form.elements.baseUrl.value=defaults[type];for(const key of ["cookie","userId","password","username","userAgent"])form.elements[key].value="";form.elements.approveOrigin.checked=false;showProvider()});
   form.elements.authMode.addEventListener("change",()=>{for(const key of ["cookie","userId","password","username"])form.elements[key].value="";showProvider()});
+  form.elements.route.addEventListener("change",showPool);
+  form.elements.poolScope.addEventListener("change",showPool);
   form.elements.baseUrl.addEventListener("input",()=>form.elements.approveOrigin.checked=false);
   let previewRevision=0;
   function clearPreview(){previewRevision++;$("#cronPreview").textContent=""}

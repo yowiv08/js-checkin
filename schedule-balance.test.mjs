@@ -352,9 +352,14 @@ test("Agent 余额 WAF/限流/服务器错误保留会话，取消透传，不�
   for(const reply of [response("acw_sc__v2",403),response("",429),response("",500),null]){
     const f=fixture(),a=f.seed("AgentRouter");await seedSession(f,a);
     const raw=a.credential.fields.balanceSession;
-    f.handler=async()=>{if(reply)return reply;throw cancellation()};
-    if(reply)assert.equal((await refreshBalance(f.ctx(),a.id)).results[0].status,"Failed");
-    else await assert.rejects(refreshBalance(f.ctx(),a.id),{code:"host.cancelled"});
+    const ctx=f.ctx();
+    f.handler=async()=>{if(reply)return reply;f.aborted=true;throw cancellation()};
+    if(reply)assert.equal((await refreshBalance(ctx,a.id)).results[0].status,"Failed");
+    else {
+      await assert.rejects(refreshBalance(ctx,a.id),{code:"host.cancelled"});
+      assert.ok(f.clients.every(client=>!client.closed));
+      f.disposeInvocation(ctx);
+    }
     assert.equal(a.credential.fields.balanceSession,raw);
     assert.ok(f.calls.every(c=>c.method==="GET"));assert.ok(f.clients.every(c=>c.closed));
   }

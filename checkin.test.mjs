@@ -88,12 +88,20 @@ test("Cookie 模式 AgentRouter 不提交账号密码，独立签到接口不支
 for(const siteType of ["NewAPI","AnyRouter"])test(`${siteType} 密码登录取消、超时不重放，显示真实网络错误`,async()=>{
   for(const cancel of [true,false]){
     const f=fixture(),a=f.seed(siteType,{authMode:"password",username:"u",password:"p"});
-    f.handler=async()=>{throw cancel?cancellation():Object.assign(Error("connect timed out (upstream)"),{code:"ETIMEDOUT"});};
+    const ctx=f.ctx();
+    f.handler=async()=>{
+      if(cancel){f.aborted=true;throw cancellation();}
+      throw Object.assign(Error("connect timed out (upstream)"),{code:"ETIMEDOUT"});
+    };
     if(cancel){
-      await assert.rejects(runBatch(f.ctx(),[a.id]),error=>error.code==="host.cancelled");
+      await assert.rejects(runBatch(ctx,[a.id]),error=>error.code==="host.cancelled");
       assert.equal(f.logs.length,0);
+      assert.ok(f.clients.every(client=>!client.closed));
+      f.disposeInvocation(ctx);f.aborted=false;
+      // A later invocation can run once the cancelled invocation's lease expires.
+      f.state.get(accountLock(ctx,a.id)).expires=Date.now()-1;
     }else{
-      const {results:[result]}=await runBatch(f.ctx(),[a.id]);assert.equal(result.status,"Uncertain");
+      const {results:[result]}=await runBatch(ctx,[a.id]);assert.equal(result.status,"Uncertain");
       assert.equal(result.message,"ETIMEDOUT: connect timed out (upstream)");assert.equal(result.httpStatus,null);
       assert.equal(JSON.parse(a.credential.fields.lastResult).message,result.message);
       assert.equal(f.logs.length,1);assert.doesNotMatch(JSON.stringify(f.logs),/ETIMEDOUT|connect timed out/);

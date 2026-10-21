@@ -1,9 +1,10 @@
-import { InputError, input, id, text, object, enabled, identity, acquire, renew, release, accountLock, cancelled, passwordAuth } from "./common.mjs";
+import { InputError, input, id, text, object, enabled, identity, acquire, renew, release, accountLock, cancelled, passwordAuth, networkBinding } from "./common.mjs";
 import { readAccount, readAgentSession, forgetAgentSession } from "./accounts.mjs";
 import { exactJson, requireAgentSession } from "./balance.mjs";
 import { prepareWaf, wafHeaders } from "./waf.mjs";
 import { currencyFor, tokenInteger, tokenId, amountQuota, quotaAmount } from "./token-values.mjs";
 import { tokenView, editableChanges, editableRevision, tokenWire } from "./token-fields.mjs";
+import { createNetworkClient } from "./network.mjs";
 
 class TokenError extends InputError {
   constructor(status,message,code="TOKEN_ERROR",uncertain=false) {
@@ -41,7 +42,7 @@ function business(response) {
   return json;
 }
 const accountBinding=(ctx,record)=>ctx.crypto.sha256(JSON.stringify([
-  identity(ctx,record.config),record.config.route,record.config.userAgent
+  identity(ctx,record.config),...networkBinding(record.config)
 ]));
 
 /** @param {import("./common.mjs").Context} ctx */
@@ -67,7 +68,7 @@ async function withAccount(ctx,accountId,handler) {
     let prepared;
     const open=async()=>{
       if(prepared)return;
-      const handle=await ctx.http.createClient({route:config.route,allowDirectFallback:false});
+      const handle=await createNetworkClient(ctx,config);
       const send=handle.request.bind(handle);
       client={...handle,close:()=>handle.close()};
       client.request=spec=>{

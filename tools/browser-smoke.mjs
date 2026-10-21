@@ -16,7 +16,7 @@ for(const candidate of [process.env.CHROME_PATH,
 }
 if(!chrome)throw Error("未找到 Chromium。设置 CHROME_PATH；此检查不会安装浏览器。");
 const day=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
-const defaults={version:"1",enabled:true,available:true,autoCheckIn:true,route:"direct",userAgent:"",
+const defaults={version:"1",enabled:true,available:true,autoCheckIn:true,route:"direct",subscriptionIds:[],userAgent:"",
   cookie:"session=DEMO_ONLY",userId:"1024",username:"",password:"",hasCookie:true,hasPassword:false,
   queryBalance:true};
 const rows=[
@@ -30,7 +30,7 @@ const rows=[
     cookie:"",username:"demo@example.test",password:"DEMO_ONLY",hasCookie:false,hasPassword:true,
     balance:{state:"Stale",error:"余额接口需要人机验证",checkedAt:new Date().toISOString(),snapshot:{amount:"45.2",unit:"USD",quota:"22600000",note:"上次查询记录",updatedAt:new Date(Date.now()-86400000).toISOString()}},
     lastResult:{status:"Uncertain",message:"登录成功，签到状态未确认",finishedAt:new Date().toISOString()}},
-  {id:"demo-4",label:"New API · 备用线路",siteType:"NewAPI",baseUrl:"https://backup.example",route:"pool",autoCheckIn:false},
+  {id:"demo-4",label:"New API · 备用线路",siteType:"NewAPI",baseUrl:"https://backup.example",route:"pool",subscriptionIds:["manual"],autoCheckIn:false},
   {id:"demo-5",label:"AnyRouter · 测试账号",siteType:"AnyRouter",baseUrl:"https://anyrouter.top",
     lastResult:{status:"Challenge",message:"上游需要人机验证，请在浏览器处理",finishedAt:new Date().toISOString()}},
   {id:"demo-6",label:"AgentRouter · 备用账号",siteType:"AgentRouter",baseUrl:"https://agentrouter.org",
@@ -90,6 +90,7 @@ try{
   for(let i=0;i<100;i++){if(await evaluate("document.querySelectorAll('article.account').length===6"))break;await wait(50)}
   assert.equal(await evaluate("document.querySelectorAll('article.account').length"),6);
   assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('article.account'),card=>card.dataset.account)"),["demo-1","demo-2","demo-4","demo-6","demo-3","demo-5"]);
+  assert.match(await evaluate("document.querySelector('[data-account=\"demo-4\"] .card-meta').textContent"),/代理池 · 仅手动/);
   const screenshot=async name=>{
     const data=await send("Page.captureScreenshot",{format:"png",captureBeyondViewport:false});
     await fs.writeFile(path.join(out,name+".png"),Buffer.from(data.data,"base64"));
@@ -107,6 +108,21 @@ try{
   await screenshot("editor-password");
   await evaluate("document.querySelector('[name=\"authMode\"]').value='cookie';document.querySelector('[name=\"authMode\"]').dispatchEvent(new Event('change'));document.querySelector('[name=\"cookie\"]').value='session=DEMO_ONLY';document.querySelector('[name=\"userId\"]').value='1024';");
   assert.equal(await evaluate("document.querySelector('[name=\"password\"]').value"),"");
+  await evaluate("document.querySelector('[name=\"route\"]').value='pool';document.querySelector('[name=\"route\"]').dispatchEvent(new Event('change'));document.querySelector('[name=\"poolScope\"]').value='manual';document.querySelector('[name=\"poolScope\"]').dispatchEvent(new Event('change'));document.querySelector('#jsonTab').click()");
+  assert.deepEqual(await evaluate("JSON.parse(document.querySelector('#jsonText').value).subscriptionIds"),["manual"]);
+  await evaluate("document.querySelector('#visualTab').click();document.querySelector('[name=\"poolScope\"]').value='selected';document.querySelector('[name=\"poolScope\"]').dispatchEvent(new Event('change'));document.querySelector('[name=\"subscriptionIds\"]').value='Subscription-B,MANUAL\\nsubscription-a\\nsubscription-b';document.querySelector('#jsonTab').click()");
+  const proxyConfig=await evaluate("JSON.parse(document.querySelector('#jsonText').value)");
+  assert.deepEqual(proxyConfig.subscriptionIds,["manual","subscription-a","subscription-b"]);
+  await evaluate("document.querySelector('#visualTab').click();document.querySelector('[name=\"route\"]').value='direct';document.querySelector('[name=\"route\"]').dispatchEvent(new Event('change'));document.querySelector('#jsonTab').click()");
+  assert.deepEqual(await evaluate("JSON.parse(document.querySelector('#jsonText').value).subscriptionIds"),proxyConfig.subscriptionIds);
+  await evaluate("document.querySelector('#visualTab').click();document.querySelector('[name=\"route\"]').value='pool';document.querySelector('[name=\"route\"]').dispatchEvent(new Event('change'))");
+  assert.equal(await evaluate("document.querySelector('#subscriptionField').hidden"),false);
+  await noOverflow();await screenshot("editor-proxy-scope");
+  await evaluate("document.querySelector('#jsonTab').click();const invalid=JSON.parse(document.querySelector('#jsonText').value);invalid.subscriptionIds=[null];document.querySelector('#jsonText').value=JSON.stringify(invalid);document.querySelector('#visualTab').click()");
+  assert.equal(await evaluate("document.querySelector('#jsonEditor').hidden"),false);
+  assert.match(await evaluate("document.querySelector('#formError').textContent"),/订阅 ID/);
+  await evaluate(`document.querySelector('#jsonText').value=${JSON.stringify(JSON.stringify(proxyConfig))};document.querySelector('#visualTab').click()`);
+  assert.equal(await evaluate("document.querySelector('#formError').textContent"),"");
   assert.equal(await evaluate("document.querySelector('[name=\"cron\"]')"),null);
   await evaluate("document.querySelector('#previewCron').click()");
   for(let i=0;i<30;i++){if(await evaluate("document.querySelector('#cronPreview').textContent.includes('2026')"))break;await wait(50)}
@@ -114,6 +130,7 @@ try{
   await screenshot("editor-visual");
   await evaluate("document.querySelector('#jsonTab').click()");
   assert.equal(await evaluate("JSON.parse(document.querySelector('#jsonText').value).cookie"),"session=DEMO_ONLY");
+  assert.deepEqual(await evaluate("JSON.parse(document.querySelector('#jsonText').value).subscriptionIds"),proxyConfig.subscriptionIds);
   assert.equal(await evaluate("'cron' in JSON.parse(document.querySelector('#jsonText').value)"),false);
   await screenshot("editor-json");
   await evaluate("document.querySelector('#closeEditor').click()");
@@ -187,7 +204,7 @@ try{
   assert.equal(JSON.parse(await fs.readFile(downloaded,"utf8")).cookie,"session=DEMO_ONLY");
   assert.equal(exceptions.length,0,"浏览器发生 JS 异常");
   await send("Browser.close",{},false);
-  console.log("Chromium 离线验证通过：桌面/430px 手机、账号及令牌页面与编辑器；同宿主 iframe 内确认、弹窗导出和实际 JSON 下载。");
+  console.log("Chromium 离线验证通过：桌面/430px 手机、账号及令牌页面与编辑器；代理范围和 JSON 往返及非法输入；同宿主 iframe 内确认、弹窗导出和实际 JSON 下载。");
   console.log(out);
 }finally{
   socket?.close();

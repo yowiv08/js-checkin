@@ -9,6 +9,7 @@ import { scheduleStamp } from "./schedule.mjs";
 import { cronMatches, DEFAULT_CRON } from "./cron.mjs";
 import { prepareWaf } from "./waf.mjs";
 import { blocksUncertain, legacySuccessDay } from "./uncertainty.mjs";
+import { createNetworkClient } from "./network.mjs";
 
 /** @param {import("./common.mjs").Context} ctx */
 export async function writeLog(ctx, result, taskName) {
@@ -60,7 +61,7 @@ export async function runOne(ctx, accountId, { automatic = false, acknowledgeUnc
       gate = await acquire(ctx, "agent:" + ctx.crypto.sha256(origin));
       if (!gate) return finish("Skipped", "同站点已有登录任务，未并发发送");
     }
-    client = await ctx.http.createClient({route:record.config.route,allowDirectFallback:false});
+    client = await createNetworkClient(ctx,record.config);
     const prepared = await prepareWaf(ctx,record.config,client,async()=>{
       await renew(ctx,lease);
       if (gate) await renew(ctx,gate);
@@ -191,7 +192,7 @@ export async function refreshBalance(ctx, accountId) {
     let update;
     try {
       const session = passwordAuth(current.config) ? readAgentSession(ctx,current) : null;
-      client = await ctx.http.createClient({route:current.config.route,allowDirectFallback:false});
+      client = await createNetworkClient(ctx,current.config);
       const prepared = await prepareWaf(ctx,current.config,client,()=>renew(ctx,lease));
       update = prepared.error ? {checkedAt:new Date().toISOString(),error:prepared.error.message}
         : await readBalance(ctx,prepared.config,client,session);

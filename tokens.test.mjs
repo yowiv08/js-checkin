@@ -279,8 +279,12 @@ test("写响应明确业务失败不伪装成功；失败请求同样不重放",
 });
 test("写请求取消透传，Pending 记录保留，后续不会重发",async()=>{
   const h=await tokenFixture(),original=h.f.handler,body={operationId:op(),changes:{name:"一次",unlimited_quota:true}};
-  h.f.handler=spec=>{if(spec.method==="POST")throw cancellation();return original(spec);};
-  await assert.rejects(h.post(plugin.createToken,body),{code:"host.cancelled"});
+  const ctx=h.f.ctx({accountId:h.account.id,...body});
+  h.f.handler=spec=>{if(spec.method==="POST"){h.f.aborted=true;throw cancellation();}return original(spec);};
+  await assert.rejects(plugin.createToken(ctx),{code:"host.cancelled"});
+  assert.ok(h.f.clients.every(client=>!client.closed));
+  h.f.disposeInvocation(ctx);h.f.aborted=false;
+  h.f.state.get(accountLock(ctx,h.account.id)).expires=Date.now()-1;
   assert.equal((await h.post(plugin.createToken,body)).body.uncertain,true);
   assert.equal(writes(h.f).length,1);assert.ok(h.f.clients.every(c=>c.closed));
 });

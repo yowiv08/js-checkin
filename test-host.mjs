@@ -4,10 +4,19 @@ const clone = value => structuredClone(value);
 export const cancellation = () => Object.assign(new Error("cancelled"), { code: "host.cancelled" });
 export function fixture({ rawHttp = false } = {}) {
   const db = new Map(), state = new Map(), origins = new Set(), calls = [], logs = [], jobs = new Map(), progress = [], waits = [];
+  const invocationClients = new WeakMap();
   let nextId = 0;
   const f = { db, state, origins, calls, logs, jobs, progress, waits, requests: [], probes: [], clients: [], available: true, aborted: false,
     handler: async () => response({ success: true, message: "签到成功" }), casHook: null, failLog: false, stateFail: false };
   const check = () => { if (f.aborted) throw cancellation(); };
+  // The host rejects bridge close calls after invocation cancellation, then
+  // disposes outstanding clients in JsInvocation.DisposeCoreAsync regardless.
+  // Keep that lifetime separate from the plugin's explicit close attempts.
+  f.disposeInvocation = ctx => {
+    for (const info of invocationClients.get(ctx) ?? []) {
+      if (!info.closed) { info.closed = true; info.closedByInvocation = true; }
+    }
+  };
   const metadata = (row, secrets = false) => ({
     id: row.id, label: row.label, platform: row.platform, credentialKind: "Custom",
     credentialVersion: String(row.version), credential: secrets ? clone(row.credential) : null, status: clone(row.status)
@@ -33,6 +42,7 @@ export function fixture({ rawHttp = false } = {}) {
     return item;
   };
   f.ctx = (body, overrides = {}) => {
+    const ownedClients = [];
     const ctx = {
       pluginKey: "js-checkin", platform: "js-checkin", phase: "Control", body, query: {},
       json: (statusCode, body) => ({ statusCode, body }), reply: { error: (statusCode, message) => ({ statusCode, message }) },
@@ -67,12 +77,17 @@ export function fixture({ rawHttp = false } = {}) {
       } },
       http: {
         createClient: async options => {
-          check();const handle=randomUUID(),info={handle,options:clone(options),closed:false};f.clients.push(info);
-          return{handle,request:async spec=>{
+          check();const handle=randomUUID(),fixed=clone(options);
+          const info={handle,options:fixed,closed:false,closeAttempts:0,closedByInvocation:false};
+          f.clients.push(info);ownedClients.push(info);
+          return Object.freeze({handle,request:async spec=>{
             check();if(info.closed)throw Error("closed client");
-            if(spec.route!==undefined||spec.retry!==undefined)throw Error("fixed client cannot override route/retry");
-            return ctx.http.request({...spec,route:options.route,client:handle});
-          },close:async()=>{check();info.closed=true}};
+            if(spec.route!==undefined||spec.retry!==undefined||spec.subscriptionIds!==undefined||spec.client!==undefined)
+              throw Error("fixed client cannot override route/scope/retry/client");
+            if(spec.allowDirectFallback===true)throw Error("fixed client cannot enable direct fallback");
+            return ctx.http.request({...spec,route:fixed.route,subscriptionIds:clone(fixed.subscriptionIds??[]),
+              allowDirectFallback:fixed.allowDirectFallback,client:handle});
+          },close:async()=>{info.closeAttempts++;check();info.closed=true}});
         },
         approvedOrigins: async () => {check();return [...origins]},
         approveOrigin: async origin => {check();if(ctx.phase!=="Control")throw Error("admin only");origins.add(origin)},
@@ -97,6 +112,7 @@ export function fixture({ rawHttp = false } = {}) {
       delay: async ms => {check();waits.push(ms);if(f.onDelay)await f.onDelay(ms);check()},
       ...overrides
     };
+    invocationClients.set(ctx,ownedClients);
     return ctx;
   };
   return f;

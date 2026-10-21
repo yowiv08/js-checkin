@@ -45,6 +45,24 @@ export function flag(value, name, fallback) {
   if (typeof value !== "boolean") throw new InputError(400, `${name} 必须是布尔值`);
   return value;
 }
+export function subscriptionIds(value = []) {
+  if (!Array.isArray(value) || value.length > 100)
+    throw new InputError(400, "代理订阅范围必须为最多 100 项的字符串数组");
+  const normalized = value.map(item => {
+    if (typeof item !== "string") throw new InputError(400, "代理订阅 ID 必须是字符串");
+    const key = item.trim();
+    if (!key || key.length > 128 || /[\s,\u0000-\u001f\u007f]/.test(key))
+      throw new InputError(400, "代理订阅 ID 不能为空、包含空白或逗号，且最多 128 个字符");
+    return key.toLowerCase();
+  });
+  return [...new Set(normalized)].sort();
+}
+/** Stable network binding; an empty scope preserves existing unrestricted sessions. */
+export function networkBinding(config) {
+  const values = [config.route, config.userAgent];
+  if (config.route === "pool" && config.subscriptionIds?.length) values.push(config.subscriptionIds);
+  return values;
+}
 /** @param {Context} ctx */
 export function baseUrl(ctx, value) {
   const raw = text(value, "HTTPS 站点地址", 1024, true).trim();
@@ -68,6 +86,7 @@ export function configFrom(ctx, body, previous = undefined) {
   if (!["cookie","password"].includes(authMode)) throw new InputError(400,"认证方式仅支持 cookie 或 password");
   const config = {
     siteType, authMode, baseUrl: target.url, route,
+    subscriptionIds: subscriptionIds(body.subscriptionIds === undefined ? previous?.subscriptionIds : body.subscriptionIds),
     enabled: flag(body.enabled, "启用状态", previous?.enabled ?? true),
     autoCheckIn: flag(body.autoCheckIn, "自动签到", previous?.autoCheckIn ?? false),
     queryBalance: flag(body.queryBalance, "签到后更新余额", previous?.queryBalance ?? true),

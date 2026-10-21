@@ -81,6 +81,48 @@ test("认证模式切换清空旧凭据；旧密码 JSON 不要求 Cookie/UID",a
   p.event(p.$("#accountForm"),"submit");await until(()=>p.calls.some(c=>c.route==="accounts/save"));
   assert.equal(p.calls.find(c=>c.route==="accounts/save").body.authMode,"password");
 });
+
+for(const [scope,ids,input]of [["all",[],""],["manual",["manual"],""],["selected",["manual","subscription-a","subscription-b"]," Subscription-B, MANUAL\nsubscription-a\nsubscription-b "]])test(`代理范围 ${scope} 可视化与 JSON 双向同步并保存`,async t=>{
+  const p=await page(t,[account({route:"pool"})]);p.click('[data-action="edit"]');
+  assert.equal(p.$(".pool-field").hidden,false);assert.equal(p.$('[name="poolScope"]').value,"all");
+  p.$('[name="poolScope"]').value=scope;p.event(p.$('[name="poolScope"]'),"change");
+  p.$('[name="subscriptionIds"]').value=input;
+  assert.equal(p.$("#subscriptionField").hidden,scope!=="selected");
+  p.click("#jsonTab");assert.deepEqual(JSON.parse(p.$("#jsonText").value).subscriptionIds,ids);
+  p.click("#visualTab");assert.equal(p.$('[name="poolScope"]').value,scope);
+  p.event(p.$("#accountForm"),"submit");await until(()=>p.calls.some(c=>c.route==="accounts/save"));
+  assert.deepEqual(p.calls.find(c=>c.route==="accounts/save").body.subscriptionIds,ids);
+});
+
+test("编辑代理范围并切换直连保留原限制，旧账号默认全部",async t=>{
+  const p=await page(t,[account({route:"pool",subscriptionIds:["manual","subscription-a"]})]);
+  assert.match(p.$(".card-meta").textContent,/代理池 · 指定范围\(2\)/);
+  p.click('[data-action="edit"]');assert.equal(p.$('[name="poolScope"]').value,"selected");
+  assert.equal(p.$('[name="subscriptionIds"]').value,"manual\nsubscription-a");
+  p.$('[name="route"]').value="direct";p.event(p.$('[name="route"]'),"change");
+  assert.equal(p.$(".pool-field").hidden,true);assert.equal(p.$("#subscriptionField").hidden,true);
+  p.click("#jsonTab");const value=JSON.parse(p.$("#jsonText").value);
+  assert.equal(value.route,"direct");assert.deepEqual(value.subscriptionIds,["manual","subscription-a"]);
+  p.click("#visualTab");p.$('[name="route"]').value="pool";p.event(p.$('[name="route"]'),"change");
+  assert.equal(p.$('[name="poolScope"]').value,"selected");assert.equal(p.$("#subscriptionField").hidden,false);
+  const legacy=await page(t,[account({route:"pool"})]);assert.match(legacy.$(".card-meta").textContent,/代理池 · 全部/);
+  legacy.click('[data-action="edit"]');legacy.click("#jsonTab");assert.deepEqual(JSON.parse(legacy.$("#jsonText").value).subscriptionIds,[]);
+  const manual=await page(t,[account({route:"pool",subscriptionIds:["manual"]})]);assert.match(manual.$(".card-meta").textContent,/代理池 · 仅手动/);
+  manual.click('[data-action="edit"]');assert.equal(manual.$('[name="poolScope"]').value,"manual");
+});
+
+test("指定代理范围为空或非法时阻止保存，JSON 错误保留原文本",async t=>{
+  const p=await page(t,[account({route:"pool",subscriptionIds:["subscription-a"]})]);p.click('[data-action="edit"]');
+  p.$('[name="subscriptionIds"]').value=" , \n ";p.event(p.$("#accountForm"),"submit");
+  assert.match(p.$("#formError").textContent,/至少一个订阅 ID/);assert.equal(p.calls.some(c=>c.route==="accounts/save"),false);
+  p.$('[name="subscriptionIds"]').value="subscription-a";p.click("#jsonTab");
+  const base=JSON.parse(p.$("#jsonText").value);
+  for(const invalid of [null,"manual",[123],[""],["bad id"],["bad,id"],["bad\u0001id"],["a".repeat(129)],Array.from({length:101},(_,i)=>"sub-"+i)]){
+    const raw=JSON.stringify({...base,subscriptionIds:invalid});p.$("#jsonText").value=raw;p.click("#visualTab");
+    assert.equal(p.$("#jsonEditor").hidden,false);assert.equal(p.$("#jsonText").value,raw);assert.ok(p.$("#formError").textContent);
+    p.event(p.$("#accountForm"),"submit");assert.equal(p.calls.some(c=>c.route==="accounts/save"),false);
+  }
+});
 test("令牌独立页面与快捷入口；密钥按需显示复制，切账号和离页清空",async t=>{
   const p=await page(t,[account(),account({id:"b",siteType:"AnyRouter"}),account({id:"c",siteType:"AgentRouter"})],tokenMock());
   const copied=[];
@@ -351,13 +393,14 @@ test("JSON 导入绑定当前编辑会话，不接受 ID/版本注入；保存�
 });
 test("导入 JSON 文件与直接导出，不弹出额外提示，保留完整配置",async t=>{
   const p=await page(t);p.click("#add");
-  const value={label:"文件导入",siteType:"AnyRouter",baseUrl:"https://anyrouter.top",cookie:"session=FULL_SECRET",userId:"2"};
+  const value={label:"文件导入",siteType:"AnyRouter",baseUrl:"https://anyrouter.top",cookie:"session=FULL_SECRET",userId:"2",route:"pool",subscriptionIds:["Subscription-A","manual"]};
   Object.defineProperty(p.$("#jsonFile"),"files",{configurable:true,value:[{size:200,text:async()=>JSON.stringify(value)}]});
   p.event(p.$("#jsonFile"),"change");await until(()=>p.$('[name="label"]').value==="文件导入");
   p.click("#exportJson");assert.equal(p.$("#confirmation").open,false);
   await until(()=>p.blobs.length===1);
   const raw=await new Promise((resolve,reject)=>{const reader=new p.dom.window.FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsText(p.blobs[0])});
   const exported=JSON.parse(raw);assert.equal(exported.cookie,"session=FULL_SECRET");assert.equal(exported.id,undefined);
+  assert.equal(exported.route,"pool");assert.deepEqual(exported.subscriptionIds,["manual","subscription-a"]);
 });
 test("启动中按钮防重复；取消请求不显示为已退出，查询实际状态后更新",async t=>{
   let startResolve,cancelled=false,state="Running";

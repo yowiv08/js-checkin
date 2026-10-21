@@ -12,7 +12,7 @@ Router2API 签到插件，支持账号管理、自动签到、余额查询、API
 - 账号卡片按签到结果排序：成功／已签到在前，未签到居中，失败与认证异常在后；同类保持原顺序。
 - 可视化与 JSON 双向编辑，支持导入、导出和复制配置。
 - 启用开关、自动签到开关、签到后更新余额开关。
-- 直连和代理池两种网络路线。
+- 直连和代理池两种网络路线；代理池可选全部来源、仅手动节点或指定订阅范围。
 - New API、AnyRouter、AgentRouter 共用 acw_sc__v2 自动验证，支持签到、登录和余额查询。
 - 执行结果显示 HTTP 状态、响应正文和网络错误。
 - 密码登录失败直接显示上游响应正文；无响应时显示真实网络错误。
@@ -47,6 +47,21 @@ AgentRouter 的密码模式保留登录触发签到行为；Cookie 模式需要�
 
 AnyRouter 签到接口返回 HTTP 2xx 和 `{"message":"","success":true}` 时显示「签到成功」。
 超时、取消、未知响应等无法确认是否生效的 POST 仍需人工确认，不会因跨日自动重试。
+单次 HTTP 超时会记录该账号的失败或不确定结果，然后继续处理下一账号；真正取消任务时立即停止后续请求。
+
+## 代理范围
+
+账号选择「代理池」后可设置来源范围，签到、登录、WAF 预检、余额和 API 令牌操作均使用同一设置。
+
+- 全部：所有启用订阅和手动节点，对应 `"subscriptionIds": []`，也是旧账号的默认行为。
+- 仅手动：只从手动节点中选择，对应 `"subscriptionIds": ["manual"]`。
+- 指定范围：填写宿主管理的订阅 ID，每行一个或用逗号分隔；可加入 `manual` 同时使用手动节点。ID 最多 100 项，每项最多 128 字符，自动去除首尾空白、转小写、去重和排序。
+
+范围内没有可用代理时请求失败，不会扩大到其他订阅或直连。切换直连后保留范围，方便再次使用代理池。
+更改生效中的代理范围会清除密码登录会话，并使尚未提交的旧令牌操作凭证失效；当天已确认的签到结果仍保留。
+
+当前 JavaScript Host API 1 只开放来源筛选，没有固定代理 ID、代理目录或实际节点信息，暂不提供节点下拉选择。
+一次业务内的 WAF、登录、签到和余额共用一个客户端、保持同一代理；客户端在操作结束时释放，物理连接复用由最新版宿主处理。
 
 ## 余额
 
@@ -85,6 +100,7 @@ AnyRouter 签到接口返回 HTTP 2xx 和 `{"message":"","success":true}` 时显
   "username": "",
   "password": "",
   "route": "direct",
+  "subscriptionIds": [],
   "enabled": true,
   "autoCheckIn": false,
   "queryBalance": true
@@ -99,4 +115,4 @@ AnyRouter 签到接口返回 HTTP 2xx 和 `{"message":"","success":true}` 时显
 安装包：[GitHub Releases](https://github.com/yowiv08/js-checkin/releases/latest) 中的 `js-checkin.zip`。
 
 将包内 `js-checkin` 目录放入 Router2API 程序目录下的 `plugins`，在插件管理页加载。
-运行环境为 Jint、Host API 1 和 Redis。
+运行环境为最新版 Router2API、Jint、Host API 1 和 Redis。

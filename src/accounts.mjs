@@ -1,6 +1,6 @@
 import {
   InputError, input, text, id, configFrom, decode, identity, resultData,
-  enabled, baseUrl, acquire, release, accountLock, cancelled
+  enabled, baseUrl, acquire, release, accountLock, cancelled, networkBinding
 } from "./common.mjs";
 import { legacySuccessDay } from "./uncertainty.mjs";
 import { SCHEDULE_LABEL } from "./cron.mjs";
@@ -20,7 +20,7 @@ export function card(record) {
   const correctedDay = legacySuccessDay(c,record.credential.fields);
   return {
     id: record.account.id, version: record.version, label: record.account.label || record.account.id,
-    siteType: c.siteType, authMode: c.authMode, baseUrl: c.baseUrl, route: c.route,
+    siteType: c.siteType, authMode: c.authMode, baseUrl: c.baseUrl, route: c.route, subscriptionIds: c.subscriptionIds,
     enabled: c.enabled, autoCheckIn: c.autoCheckIn, available: enabled(record),
     schedule: SCHEDULE_LABEL, queryBalance: c.queryBalance, balance: balanceData(record.credential.fields),
     userAgent: c.userAgent, userId: c.userId, username: c.username,
@@ -97,7 +97,7 @@ function objectBalance(value) {
 }
 /** @param {import("./common.mjs").Context} ctx */
 function sessionIdentity(ctx, config) {
-  return ctx.crypto.sha256(JSON.stringify([identity(ctx,config),config.route,config.userAgent]));
+  return ctx.crypto.sha256(JSON.stringify([identity(ctx,config),...networkBinding(config)]));
 }
 /** @param {import("./common.mjs").Context} ctx */
 export function readAgentSession(ctx, record, requestPath = null) {
