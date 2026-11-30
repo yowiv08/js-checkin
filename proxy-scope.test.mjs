@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as plugin from "./src/plugin.mjs";
 import { configFrom, day, identity, networkBinding } from "./src/common.mjs";
-import { readAccount, readAgentSession, persistAgentSession } from "./src/accounts.mjs";
+import { readAccount, readSession, persistSession } from "./src/accounts.mjs";
 import { fixture } from "./test-host.mjs";
 
 const base = { baseUrl:"https://new.example", cookie:"session=TEST_ONLY", userId:"12", route:"pool" };
@@ -43,13 +43,13 @@ test("代理范围可读取编辑，单独修改开关保留范围和当日签�
 test("更换有效代理范围清除登录会话，旧执行不能写回跨范围会话", async () => {
   const f=fixture(),a=f.seed("AgentRouter",{route:"pool",subscriptionIds:["sub-a"]}),ctx=f.ctx();
   const record=await readAccount(ctx,a.id);
-  await persistAgentSession(ctx,record,session);
+  await persistSession(ctx,record,session);
   const old=await readAccount(ctx,a.id);
-  assert.equal(readAgentSession(ctx,old).cookie,session.cookie);
+  assert.equal(readSession(ctx,old).cookie,session.cookie);
   const out=await plugin.saveAccount(f.ctx({id:a.id,version:String(a.version),subscriptionIds:["manual"]}));
   assert.equal(out.statusCode,200);
   assert.equal(a.credential.fields.balanceSession,undefined);
-  await assert.rejects(persistAgentSession(ctx,old,session),/配置变化/);
+  await assert.rejects(persistSession(ctx,old,session),/配置变化/);
   assert.equal(f.requests.length,0);
 });
 
@@ -60,13 +60,13 @@ test("范围大小写和顺序变化保留会话；旧默认范围及直连会�
     {route:"direct",subscriptionIds:["sub-a"]}
   ]){
     const f=fixture(),a=f.seed("AgentRouter",config),ctx=f.ctx();
-    await persistAgentSession(ctx,await readAccount(ctx,a.id),session);
+    await persistSession(ctx,await readAccount(ctx,a.id),session);
     const raw=a.credential.fields.balanceSession;
     const scope=config.route==="direct"?["manual"]:config.subscriptionIds?["MANUAL"," sub-a ","SUB-A"]:[];
     const out=await plugin.saveAccount(f.ctx({id:a.id,version:String(a.version),label:"重命名",subscriptionIds:scope}));
     assert.equal(out.statusCode,200);
     assert.equal(a.credential.fields.balanceSession,raw);
-    assert.equal(readAgentSession(ctx,await readAccount(ctx,a.id)).cookie,session.cookie);
+    assert.equal(readSession(ctx,await readAccount(ctx,a.id)).cookie,session.cookie);
   }
 });
 
@@ -88,5 +88,5 @@ test("升级前按旧公式保存的默认代理会话仍可读取", async () =>
   a.credential.fields.balanceSession=JSON.stringify({
     ...session,identity:ctx.crypto.sha256(JSON.stringify([identity(ctx,record.config),"pool",""]))
   });
-  assert.equal(readAgentSession(ctx,await readAccount(ctx,a.id)).cookie,session.cookie);
+  assert.equal(readSession(ctx,await readAccount(ctx,a.id)).cookie,session.cookie);
 });

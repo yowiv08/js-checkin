@@ -9,7 +9,7 @@ import { fixture, response } from "./test-host.mjs";
 test("响应正文完整保留 JSON、HTML、括号和换行",()=>{
   for(const body of ['{"success":false,"message":"请求失败（403）；原因(test)。"}',"<html>\n<script>bad()</script>\n</html>"]){
     assert.equal(responseMessage(response(body,403)),body);
-    assert.equal(interpret("AnyRouter",response(body,403)).message,body);
+    assert.equal(interpret(response(body,403)).message,body);
   }
   assert.equal(responseMessage(response("",429)),"HTTP 429");
   assert.equal(responseMessage({statusCode:500,body:{error:"upstream"}}),'{"error":"upstream"}');

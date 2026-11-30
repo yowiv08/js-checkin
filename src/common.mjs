@@ -3,9 +3,11 @@ import { exceptionMessage, RESPONSE_LIMIT } from "./diagnostics.mjs";
 export class InputError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
-export const TYPES = ["NewAPI", "AnyRouter", "AgentRouter"];
-export const DEFAULTS = { NewAPI: "", AnyRouter: "https://anyrouter.top", AgentRouter: "https://agentrouter.org" };
-export const passwordAuth = config => (config.authMode ?? (config.siteType === "AgentRouter" ? "password" : "cookie")) === "password";
+export const TYPES = ["NewAPI"];
+export const DEFAULTS = { NewAPI: "" };
+// Old provider names are accepted only when importing existing configuration.
+const LEGACY_DEFAULTS = { AnyRouter: "https://anyrouter.top", AgentRouter: "https://agentrouter.org" };
+export const passwordAuth = config => (config.authMode ?? (config.username && !config.cookie ? "password" : "cookie")) === "password";
 export const STATUS_LABELS = {
   Success: "签到成功", Already: "今日已签到", Skipped: "已跳过",
   AuthExpired: "认证失效", Challenge: "需要人机验证", RateLimited: "请求限流",
@@ -75,14 +77,16 @@ export function baseUrl(ctx, value) {
 }
 /** @param {Context} ctx */
 export function configFrom(ctx, body, previous = undefined) {
-  const siteType = body.siteType ?? previous?.siteType ?? "NewAPI";
-  if (!TYPES.includes(siteType)) throw new InputError(400, "未知站点类型");
-  const target = baseUrl(ctx, body.baseUrl ?? previous?.baseUrl ?? DEFAULTS[siteType]);
-  const changedSite = previous && (siteType !== previous.siteType || target.origin !== ctx.url.parse(previous.baseUrl).origin);
+  const importedType = body.siteType ?? previous?.siteType ?? "NewAPI";
+  if (!TYPES.includes(importedType) && !Object.hasOwn(LEGACY_DEFAULTS, importedType))
+    throw new InputError(400, "站点类型仅支持 NewAPI");
+  const siteType = "NewAPI";
+  const target = baseUrl(ctx, body.baseUrl ?? previous?.baseUrl ?? LEGACY_DEFAULTS[importedType] ?? "");
+  const changedSite = previous && target.origin !== ctx.url.parse(previous.baseUrl).origin;
   const route = body.route ?? previous?.route ?? "direct";
   if (!["direct", "pool"].includes(route)) throw new InputError(400, "网络路线仅支持 direct 或 pool");
   const authMode = body.authMode ?? (body.cookie ? "cookie" : body.username ? "password" :
-    (previous?.siteType === siteType ? previous.authMode : undefined) ?? (siteType === "AgentRouter" ? "password" : "cookie"));
+    previous?.authMode ?? (importedType === "AgentRouter" ? "password" : "cookie"));
   if (!["cookie","password"].includes(authMode)) throw new InputError(400,"认证方式仅支持 cookie 或 password");
   const config = {
     siteType, authMode, baseUrl: target.url, route,
@@ -115,7 +119,18 @@ export function identity(ctx, config) {
   const values = [
     config.siteType, config.baseUrl, config.userId, config.username, config.cookie, config.password
   ];
-  if (passwordAuth(config) !== (config.siteType === "AgentRouter")) values.push(config.authMode);
+  if (passwordAuth(config)) values.push(config.authMode);
+  return ctx.crypto.sha256(JSON.stringify(values));
+}
+/** Recognize an existing session binding while normalizing a legacy account.
+ * @param {Context} ctx */
+export function legacyIdentity(ctx, credential) {
+  let stored;
+  try { stored = JSON.parse(credential.fields.config); } catch { return null; }
+  if (!Object.hasOwn(LEGACY_DEFAULTS, stored?.siteType)) return null;
+  const config = configFrom(ctx, stored);
+  const values = [stored.siteType, config.baseUrl, config.userId, config.username, config.cookie, config.password];
+  if (passwordAuth(config) !== (stored.siteType === "AgentRouter")) values.push(config.authMode);
   return ctx.crypto.sha256(JSON.stringify(values));
 }
 /** @param {Context} ctx */

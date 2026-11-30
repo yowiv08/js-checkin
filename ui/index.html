@@ -22,7 +22,7 @@
     .filters{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}.tabs{display:flex;padding:4px;background:#eeeff5;border-radius:11px;gap:3px}.tabs button{border:0;background:transparent;padding:7px 14px;color:var(--muted);font-size:12px;box-shadow:none}.tabs button.active{background:white;color:var(--purple);box-shadow:0 2px 5px #27304b08;font-weight:650}
     .search{width:220px;border:1px solid var(--line);border-radius:10px;padding:9px 12px;background:white}.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:17px}
     .account{min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:21px;box-shadow:0 3px 10px #23253f02;display:flex;flex-direction:column;gap:16px}.account:hover{border-color:#d5cffa;box-shadow:0 6px 20px #38267907}.account.off{background:#fbfbfd}
-    .card-head{display:flex;gap:12px;align-items:center}.provider{width:41px;height:41px;border-radius:13px;display:grid;place-items:center;flex-shrink:0;font-size:19px;font-weight:750;background:#edf3ff;color:#4f79bb}.provider.AnyRouter{background:#eeeaff;color:#7862d8}.provider.AgentRouter{background:#e8f5f0;color:#378b76}
+    .card-head{display:flex;gap:12px;align-items:center}.provider{width:41px;height:41px;border-radius:13px;display:grid;place-items:center;flex-shrink:0;font-size:19px;font-weight:750;background:#edf3ff;color:#4f79bb}
     .card-name{font-size:15px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.identity{min-width:0;flex:1}.domain{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.status-dot{width:7px;height:7px;border-radius:50%;background:#4daf93}.status-dot.off{background:#babecb}
     .card-meta{display:flex;justify-content:space-between;gap:10px;font-size:11px;color:var(--muted)}.result{border:1px solid #f0f1f7;background:#f9fafc;border-radius:11px;padding:12px}.result-title{font-size:12px;font-weight:650;display:flex;align-items:center;gap:7px}.result-msg{font-size:11px;color:var(--muted);margin-top:4px;min-height:32px;overflow-wrap:anywhere}.result-time{font-size:10px;color:#989cb0;margin-top:6px}
     .result.Success,.result.Already{background:#f1faf6;border-color:#e1f0e9}.result.Success .result-title,.result.Already .result-title{color:var(--green)}.result.Uncertain,.result.Challenge,.result.RateLimited{background:#fff9ef;border-color:#f8eddc}.result.Uncertain .result-title,.result.Challenge .result-title,.result.RateLimited .result-title{color:#a16f27}.result.Failed,.result.AuthExpired{background:#fff5f6;border-color:#f6e7eb}.result.Failed .result-title,.result.AuthExpired .result-title{color:var(--red)}
@@ -63,7 +63,7 @@
 </head>
 <body>
 <main class="app">
-  <header class="topline"><div class="brand"><span class="brandmark">✓</span> Check-in Studio <span class="tag">签到工作台</span></div><span class="tag">v0.3.3</span></header>
+  <header class="topline"><div class="brand"><span class="brandmark">✓</span> Check-in Studio <span class="tag">签到工作台</span></div><span class="tag">v0.3.4</span></header>
   <section class="hero"><div><div class="eyebrow">ROUTER2API</div><h1>中转站签到</h1><p>账号管理、自动签到、余额查询、API 令牌</p></div><div class="schedule"><small><span class="live"></span>统一签到时间</small><div class="clock">10:10</div><small>UTC+8</small></div></section>
   <nav class="tabs workspace-nav" aria-label="工作台模块"><button id="accountsTab" class="active" aria-pressed="true">签到账号</button><button id="tokensTab" aria-pressed="false">API 令牌</button></nav>
   <section id="accountsPage">
@@ -78,7 +78,7 @@
     <div class="track"><span id="jobBar" style="width:0%"></span></div><div id="jobResults" class="job-results"></div>
   </section>
   <div class="toolbar"><div class="section-title">签到账号</div><div class="actions"><button id="refresh">↻ 刷新</button><button id="runAll">全部签到</button><button id="add" class="primary">＋ 添加账号</button></div></div>
-  <div class="filters"><nav class="tabs" id="filters" aria-label="站点筛选"><button data-type="all" class="active" aria-pressed="true">全部</button><button data-type="NewAPI" aria-pressed="false">New API</button><button data-type="AnyRouter" aria-pressed="false">AnyRouter</button><button data-type="AgentRouter" aria-pressed="false">AgentRouter</button></nav><input class="search" id="search" aria-label="搜索账号" placeholder="搜索备注、站点地址…" type="search"></div>
+  <div class="filters"><span class="section-title">New API</span><input class="search" id="search" aria-label="搜索账号" placeholder="搜索备注、站点地址…" type="search"></div>
   <section id="cards" class="grid" aria-label="签到账号列表"><div class="empty">正在读取账号…</div></section>
   </section>
   <section id="tokensPage" hidden aria-label="API 令牌管理">
@@ -95,13 +95,13 @@
       <div class="editor-tools"><div class="tabs"><button type="button" id="visualTab" class="active" aria-pressed="true">可视化</button><button type="button" id="jsonTab" aria-pressed="false">JSON</button></div><div class="actions"><button type="button" id="importJson">导入</button><button type="button" id="exportJson">导出</button><button type="button" id="copyJson">复制</button></div></div>
       <section id="visualEditor" class="fields">
         <label class="field"><span>账号备注</span><input name="label" maxlength="128" placeholder="账号名称" required></label>
-        <label class="field"><span>站点类型</span><select name="siteType"><option value="NewAPI">New API</option><option value="AnyRouter">AnyRouter</option><option value="AgentRouter">AgentRouter</option></select></label>
+        <input type="hidden" name="siteType" value="NewAPI">
         <label class="field wide"><span>站点地址</span><input name="baseUrl" placeholder="https://你的站点" required></label>
         <label class="field wide"><span>认证方式</span><select name="authMode"><option value="cookie">Cookie / CK</option><option value="password">账号密码</option></select></label>
         <label class="field cookie-field wide"><span>Cookie</span><textarea name="cookie" rows="3" spellcheck="false" placeholder="session=…" autocomplete="off"></textarea></label>
         <label class="field cookie-field"><span>User ID</span><input name="userId" inputmode="numeric" placeholder="请求头 New-Api-User 的值"></label>
-        <label class="field agent-field" hidden><span>用户名或邮箱</span><input name="username" autocomplete="off"></label>
-        <label class="field agent-field" hidden><span>密码</span><input name="password" type="text" autocomplete="off" spellcheck="false"></label>
+        <label class="field password-field" hidden><span>用户名或邮箱</span><input name="username" autocomplete="off"></label>
+        <label class="field password-field" hidden><span>密码</span><input name="password" type="text" autocomplete="off" spellcheck="false"></label>
         <label class="field"><span>User-Agent</span><input name="userAgent" placeholder="选填"></label>
         <label class="field wide"><span>网络路线</span><select name="route"><option value="direct">直连</option><option value="pool">代理池</option></select></label>
         <label class="field wide pool-field" hidden><span>代理范围</span><select name="poolScope"><option value="all">全部启用订阅与手动节点</option><option value="manual">仅手动节点</option><option value="selected">指定订阅范围</option></select></label>
@@ -156,11 +156,10 @@
   const $ = selector => document.querySelector(selector), form = $("#accountForm"), editor = $("#editor");
   const fields = ["label","siteType","authMode","baseUrl","cookie","userId","userAgent","username","password","route","subscriptionIds","enabled","autoCheckIn","queryBalance"];
   const authModeOf=value=>value?.authMode??(value?.username&&!value?.cookie||value?.siteType==="AgentRouter"?"password":"cookie");
-  const names = {NewAPI:"New API",AnyRouter:"AnyRouter",AgentRouter:"AgentRouter"};
-  const defaults = {NewAPI:"",AnyRouter:"https://anyrouter.top",AgentRouter:"https://agentrouter.org"};
+  const legacyDefaults = {AnyRouter:"https://anyrouter.top",AgentRouter:"https://agentrouter.org"};
   const statuses = {Success:"签到成功",Already:"今日已签到",Skipped:"已跳过",AuthExpired:"认证失效",Challenge:"需要人机验证",RateLimited:"请求限流",Failed:"签到失败",Uncertain:"结果不确定"};
   const jobStates = {Queued:"等待执行",Running:"正在执行",Completed:"执行结束",Failed:"任务失败",Cancelled:"任务已取消"};
-  let accounts=[], filter="all", mode="visual", editing=null, job=null, starting=false, cancelRequested=false, pollTimer, toastTimer, polling=false, saving=false, confirmationResolve=null;
+  let accounts=[], mode="visual", editing=null, job=null, starting=false, cancelRequested=false, pollTimer, toastTimer, polling=false, saving=false, confirmationResolve=null;
   const running = () => job && ["Queued","Running"].includes(job.state);
   const today = () => new Date(Date.now()+8*3600000).toISOString().slice(0,10);
   const time = value => value ? new Date(value).toLocaleString("zh-CN",{hour12:false}) : "尚未执行";
@@ -201,14 +200,14 @@
     $("#statTotal").textContent=accounts.length;$("#statSuccess").textContent=accounts.filter(a=>a.lastSuccessDay===today()).length;
     $("#statAttention").textContent=accounts.filter(needsAttention).length;
     $("#statAuto").textContent=accounts.filter(a=>a.available&&a.autoCheckIn).length;
-    const query=$("#search").value.trim().toLowerCase(), shown=accounts.filter(a=>(filter==="all"||a.siteType===filter)&&[a.label,a.baseUrl].some(v=>(v||"").toLowerCase().includes(query)));
+    const query=$("#search").value.trim().toLowerCase(), shown=accounts.filter(a=>[a.label,a.baseUrl].some(v=>(v||"").toLowerCase().includes(query)));
     shown.sort((a,b)=>accountRank(a)-accountRank(b));
     const cards=$("#cards");cards.replaceChildren();
     if(!shown.length){const empty=node("div","empty");empty.append(node("strong","",accounts.length?"没有匹配的账号":"暂无账号"));if(!accounts.length){const b=node("button","primary","＋ 添加账号");b.onclick=()=>openEditor();empty.append(b)}cards.append(empty)}
     for(const a of shown){
       const card=node("article","account"+(a.available?"":" off"));card.dataset.account=a.id;
-      const head=node("div","card-head"),identity=node("div","identity");identity.append(node("div","card-name",a.label),node("div","domain",a.baseUrl||"配置不可用"));head.append(node("div","provider "+(a.siteType||""),a.siteType==="AnyRouter"?"A":a.siteType==="AgentRouter"?"R":"N"),identity,node("span","status-dot"+(a.available?"":" off")));
-      const meta=node("div","card-meta");meta.append(node("span","badge",names[a.siteType]||"未知类型"),node("span","",routeLabel(a)));
+      const head=node("div","card-head"),identity=node("div","identity");identity.append(node("div","card-name",a.label),node("div","domain",a.baseUrl||"配置不可用"));head.append(node("div","provider","N"),identity,node("span","status-dot"+(a.available?"":" off")));
+      const meta=node("div","card-meta");meta.append(node("span","badge","New API"),node("span","",routeLabel(a)));
       const last=a.lastResult,result=node("div","result "+(last?.status||""));result.append(node("div","result-title",a.invalid?"配置不可用":statuses[last?.status]||"尚未签到"));
       if(last?.httpStatus)result.append(node("div","result-time","HTTP "+last.httpStatus));
       if(a.error||last?.message)result.append(node("pre","result-msg",messageText(a.error||last.message)));
@@ -233,7 +232,7 @@
     finally{$("#refresh").disabled=false}
   }
   function emptyConfig(){return{label:"",siteType:"NewAPI",authMode:"cookie",baseUrl:"",cookie:"",userId:"",userAgent:"",username:"",password:"",route:"direct",subscriptionIds:[],enabled:true,autoCheckIn:false,queryBalance:true}}
-  function configOf(account){const value=emptyConfig();for(const key of fields)if(account?.[key]!==undefined)value[key]=account[key];value.authMode=authModeOf(account);return value}
+  function configOf(account){const value=emptyConfig();for(const key of fields)if(account?.[key]!==undefined)value[key]=account[key];value.siteType="NewAPI";value.authMode=authModeOf(account);return value}
   function showPool(){
     const pool=form.elements.route.value==="pool";
     document.querySelectorAll(".pool-field").forEach(e=>e.hidden=!pool);
@@ -244,7 +243,7 @@
     const ids=subscriptionIds(value.subscriptionIds??[]);
     form.elements.subscriptionIds.value=ids.join("\n");
     form.elements.poolScope.value=!ids.length?"all":ids.length===1&&ids[0]==="manual"?"manual":"selected";
-    showProvider();showPool();
+    showAuth();showPool();
   }
   function visual(){
     const value={};for(const key of fields){if(key==="subscriptionIds")continue;const field=form.elements.namedItem(key);value[key]=field.type==="checkbox"?field.checked:field.value}
@@ -258,16 +257,18 @@
     if(!value||typeof value!=="object"||Array.isArray(value))throw Error("请导入单账号 JSON 对象");
     delete value.cron;
     const unknown=Object.keys(value).filter(key=>!fields.includes(key));if(unknown.length)throw Error("包含不支持的配置字段："+unknown.join("、"));
-    const merged={...emptyConfig(),...value};if(!names[merged.siteType])throw Error("siteType 只能是 NewAPI、AnyRouter 或 AgentRouter");
+    const merged={...emptyConfig(),...value};if(merged.siteType!=="NewAPI"&&!Object.hasOwn(legacyDefaults,merged.siteType))throw Error("siteType 只能是 NewAPI");
+    if(value.baseUrl===undefined)merged.baseUrl=legacyDefaults[merged.siteType]??"";
+    merged.siteType="NewAPI";
     merged.authMode=authModeOf(value);if(!["cookie","password"].includes(merged.authMode))throw Error("authMode 只能是 cookie 或 password");
     for(const key of fields){if(key!=="subscriptionIds"&&typeof merged[key]!==(["enabled","autoCheckIn","queryBalance"].includes(key)?"boolean":"string"))throw Error(key+" 类型不正确")}
     merged.subscriptionIds=subscriptionIds(merged.subscriptionIds);
     return merged;
   }
   function current(){return mode==="json"?parseConfig($("#jsonText").value):visual()}
-  function showProvider(){
+  function showAuth(){
     const agent=form.elements.authMode.value==="password";
-    document.querySelectorAll(".cookie-field").forEach(e=>e.hidden=agent);document.querySelectorAll(".agent-field").forEach(e=>e.hidden=!agent);
+    document.querySelectorAll(".cookie-field").forEach(e=>e.hidden=agent);document.querySelectorAll(".password-field").forEach(e=>e.hidden=!agent);
   }
   function switchMode(next){
     try{const value=current();setVisual(value);$("#jsonText").value=JSON.stringify(value,null,2);mode=next;$("#visualEditor").hidden=next!=="visual";$("#jsonEditor").hidden=next!=="json";for(const [name,target] of [["visual","visualTab"],["json","jsonTab"]]){$("#"+target).classList.toggle("active",next===name);$("#"+target).setAttribute("aria-pressed",String(next===name))}$("#formError").textContent=""}
@@ -288,8 +289,7 @@
       saving=false;closeEditor();notify("已保存");await load();
     }catch(error){$("#formError").textContent=messageText(error.message||"保存失败")}finally{saving=false;$("#save").disabled=false}
   });
-  form.elements.siteType.addEventListener("change",()=>{const type=form.elements.siteType.value;form.elements.authMode.value=type==="AgentRouter"?"password":"cookie";form.elements.baseUrl.value=defaults[type];for(const key of ["cookie","userId","password","username","userAgent"])form.elements[key].value="";form.elements.approveOrigin.checked=false;showProvider()});
-  form.elements.authMode.addEventListener("change",()=>{for(const key of ["cookie","userId","password","username"])form.elements[key].value="";showProvider()});
+  form.elements.authMode.addEventListener("change",()=>{for(const key of ["cookie","userId","password","username"])form.elements[key].value="";showAuth()});
   form.elements.route.addEventListener("change",showPool);
   form.elements.poolScope.addEventListener("change",showPool);
   form.elements.baseUrl.addEventListener("input",()=>form.elements.approveOrigin.checked=false);
@@ -334,7 +334,6 @@
       if(editor.open)notify("已复制");
     }catch(error){$("#formError").textContent=messageText(error.message)}
   };
-  $("#filters").addEventListener("click",event=>{const button=event.target.closest("[data-type]");if(!button)return;filter=button.dataset.type;for(const b of $("#filters").children){b.classList.toggle("active",b===button);b.setAttribute("aria-pressed",String(b===button))}render()});
   $("#search").oninput=render;$("#refresh").onclick=load;
   async function start(ids){
     if(starting||running())return;

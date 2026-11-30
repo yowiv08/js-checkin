@@ -4,8 +4,8 @@ import {parseCron,cronMatches,nextRuns,DEFAULT_CRON,dailySlot} from "./src/cron.
 import {configFrom,decode,day,acquire,accountLock} from "./src/common.mjs";
 import {runOne,refreshBalance} from "./src/runner.mjs";
 import {blocksUncertain} from "./src/uncertainty.mjs";
-import {readAccount,persistBalance,card,readAgentSession,persistAgentSession} from "./src/accounts.mjs";
-import {exactJson,agentSession} from "./src/balance.mjs";
+import {readAccount,persistBalance,card,readSession,persistSession} from "./src/accounts.mjs";
+import {exactJson,loginSession} from "./src/balance.mjs";
 import * as plugin from "./src/plugin.mjs";
 
 test("AnyRouter 已接收空消息仅阻止当天，不永久封锁次日 Cron",async t=>{
@@ -176,14 +176,14 @@ test("New API 签到后余额：固定客户端、Cookie UID、无重定向、st
   assert.equal(storedBalance(a).snapshot.amount,"25");assert.equal(storedBalance(a).snapshot.unit,"USD");
   assert.equal(a.credential.fields.lastSuccessDay,day());assert.equal(storedBalance(a).state,"Fresh");
 });
-test("AnyRouter GET self 不登录，精确大整数按 500000 换算；负数/零不当作未知",async()=>{
+test("旧账号也通过站点 status 换算精确余额，负数/零不当作未知",async()=>{
   const f=fixture(),a=f.seed("AnyRouter",{queryBalance:true});
-  f.handler=async spec=>spec.method==="POST"?response({success:false,message:"今日已签到"}):
+  f.handler=async spec=>spec.method==="POST"?response({success:false,message:"今日已签到"}):spec.url.endsWith("/api/status")?status():
     response('{"success":true,"data":{"quota":90071992547409931234}}');
   assert.equal((await runOne(f.ctx(),a.id)).status,"Already");
-  assert.equal(f.calls.length,2);assert.equal(f.probes.length,1);assert.equal(storedBalance(a).snapshot.amount,"180143985094819.862468");
+  assert.equal(f.calls.length,3);assert.equal(f.probes.length,1);assert.equal(storedBalance(a).snapshot.amount,"180143985094819.862468");
   for(const quota of ["0","-500000"]){
-    const g=fixture(),b=g.seed("AnyRouter");g.handler=async()=>response(`{"success":true,"data":{"quota":${quota}}}`);
+    const g=fixture(),b=g.seed("AnyRouter");g.handler=async spec=>spec.url.endsWith("/api/status")?status():response(`{"success":true,"data":{"quota":${quota}}}`);
     await refreshBalance(g.ctx(),b.id);assert.equal(storedBalance(b).snapshot.amount,quota==="0"?"0":"-1");
   }
 });
@@ -230,9 +230,9 @@ function login(checked=false,headers=["session=TEMP_ONLY; Path=/; HttpOnly; Secu
   const r=response('{"success":true,"data":{"id":90071992547409931234'+(checked===null?'':`,"checked_in":${checked}`)+'}}');
   r.headers={"set-cookie":headers};return r;
 }
-test("Agent 登录后保存 Cookie + 精确 UID；手动刷新复用会话且不重新签到",async()=>{
+test("旧密码账号登录后调用通用签到；手动刷新复用 Cookie 与精确 UID",async()=>{
   const f=fixture(),a=f.seed("AgentRouter",{queryBalance:true,route:"pool"});
-  f.handler=async spec=>spec.method==="POST"?login():cookieHandler(spec);
+  f.handler=async spec=>spec.url.endsWith("/api/user/login")?login():cookieHandler(spec);
   assert.equal((await runOne(f.ctx(),a.id)).status,"Success");
   assert.equal(f.calls[0].url,"https://agentrouter.org/api/user/login");
   assert.equal(f.calls[1].headers.cookie,"session=TEMP_ONLY");
@@ -243,47 +243,48 @@ test("Agent 登录后保存 Cookie + 精确 UID；手动刷新复用会话且不
   assert.doesNotMatch(JSON.stringify(card(await readAccount(f.ctx(),a.id))),/TEMP_ONLY|balanceSession/);
   assert.doesNotMatch(JSON.stringify((await plugin.listAccounts(f.ctx())).body),/TEMP_ONLY|balanceSession/);
   assert.doesNotMatch(a.credential.fields.config,/TEMP_ONLY/);
-  assert.ok(!f.calls.some(c=>c.url.endsWith("sign_in")||c.url.endsWith("checkin")));
+  assert.equal(f.calls.filter(c=>c.url.endsWith("/api/user/checkin")).length,1);
+  assert.ok(!f.calls.some(c=>c.url.endsWith("sign_in")));
   const previous=a.credential.fields.lastResult,successDay=a.credential.fields.lastSuccessDay;
   const started=await plugin.startBalance(f.ctx({id:a.id}));
   assert.equal(started.statusCode,202);assert.deepEqual(started.body.input,{id:a.id});
   assert.equal((await plugin.startBalance(f.ctx({id:a.id}))).body.id,started.body.id);
   const refreshed=await plugin.balanceJob(f.ctx(),started.body.input);
   assert.equal(refreshed.results[0].status,"Success");
-  assert.deepEqual(f.calls.slice(3).map(c=>[c.method,new URL(c.url).pathname]),[["GET","/api/user/self"],["GET","/api/status"]]);
-  assert.equal(f.calls[3].headers.cookie,"session=TEMP_ONLY");
-  assert.equal(f.calls[3].headers["new-api-user"],"90071992547409931234");
-  assert.equal(f.calls[3].body,undefined);
-  assert.equal(f.calls[4].headers.cookie,undefined);assert.equal(f.calls[4].headers["new-api-user"],undefined);
+  assert.deepEqual(f.calls.slice(4).map(c=>[c.method,new URL(c.url).pathname]),[["GET","/api/user/self"],["GET","/api/status"]]);
+  assert.equal(f.calls[4].headers.cookie,"session=TEMP_ONLY");
+  assert.equal(f.calls[4].headers["new-api-user"],"90071992547409931234");
+  assert.equal(f.calls[4].body,undefined);
+  assert.equal(f.calls[5].headers.cookie,undefined);assert.equal(f.calls[5].headers["new-api-user"],undefined);
   assert.equal(f.clients.length,2);
   assert.ok(f.clients.every(c=>c.closed&&c.options.route==="pool"&&c.options.allowDirectFallback===false));
-  assert.equal(f.calls.filter(c=>c.method==="POST").length,1);
+  assert.equal(f.calls.filter(c=>c.method==="POST").length,2);
   assert.equal(a.credential.fields.lastResult,previous);assert.equal(a.credential.fields.lastSuccessDay,successDay);
   assert.doesNotMatch(JSON.stringify([f.logs,[...f.jobs.values()],f.progress]),/TEMP_ONLY/);
 });
-test("Agent 关闭签到后查余额仍保存会话；未知签到标志也不阻止只读刷新",async()=>{
+test("关闭签到后查余额仍保存登录会话；旧登录签到标志不参与结果判断",async()=>{
   for(const checked of [false,null]){
     const f=fixture(),a=f.seed("AgentRouter",{queryBalance:false});
-    f.handler=async spec=>spec.method==="POST"?login(checked):cookieHandler(spec);
+    f.handler=async spec=>spec.url.endsWith("/api/user/login")?login(checked):cookieHandler(spec);
     const out=await runOne(f.ctx(),a.id);
-    assert.equal(out.status,checked===false?"Success":"Uncertain");
-    assert.equal(f.calls.length,1);assert.equal(a.credential.fields.balance,undefined);
+    assert.equal(out.status,"Success");
+    assert.equal(f.calls.length,2);assert.equal(a.credential.fields.balance,undefined);
     assert.ok(a.credential.fields.balanceSession);
     const previous=a.credential.fields.lastResult;
     assert.equal((await refreshBalance(f.ctx(),a.id)).results[0].status,"Success");
     assert.equal(a.credential.fields.lastResult,previous);
     assert.equal(storedBalance(a).snapshot.amount,"25");
-    assert.equal(f.calls.filter(c=>c.method==="POST").length,1);
+    assert.equal(f.calls.filter(c=>c.method==="POST").length,2);
   }
 });
-test("Agent 缺签到标志即使余额成功仍为未确认；缺会话不登录第二次",async()=>{
+test("签到响应不明确时保留未确认；缺少登录会话时不会签到或再次登录",async()=>{
   for(const headers of [["session=TEMP_ONLY; Path=/"],[]]){
     const f=fixture(),a=f.seed("AgentRouter",{queryBalance:true});
-    f.handler=async spec=>spec.method==="POST"?login(null,headers):cookieHandler(spec);
-    assert.equal((await runOne(f.ctx(),a.id)).status,"Uncertain");
+    f.handler=async spec=>spec.url.endsWith("/api/user/login")?login(null,headers):response({message:"unknown"});
+    assert.equal((await runOne(f.ctx(),a.id)).status,headers.length?"Uncertain":"Failed");
     assert.equal(a.credential.fields.lastSuccessDay,undefined);
-    assert.equal(storedBalance(a).state,headers.length?"Fresh":"Unknown");
-    assert.equal(f.calls.filter(c=>c.method==="POST").length,1);
+    assert.equal(a.credential.fields.balance,undefined);
+    assert.equal(f.calls.filter(c=>c.method==="POST").length,headers.length?2:1);
   }
 });
 test("临时 session 拒绝不匹配 domain/path、失效、多义、控制字符；允许部署子路径",()=>{
@@ -294,18 +295,18 @@ test("临时 session 拒绝不匹配 domain/path、失效、多义、控制字�
     ["session=X","session=Y"],["other=X"],["session=X\u0001"],["session=X\u007f"],
     ["session=X; Max-Age=3600; Max-Age=7200"],["session=X; Path=/; Path=/api"],
     ["session=X; Max-Age=999999999999999999999999"],['session="X"']
-  ])assert.throws(()=>agentSession(c,login(false,headers)));
-  assert.equal(agentSession({...c,baseUrl:c.baseUrl+"/sub"},login(false,["session=X; Path=/sub"])).cookie,"session=X");
+  ])assert.throws(()=>loginSession(c,login(false,headers)));
+  assert.equal(loginSession({...c,baseUrl:c.baseUrl+"/sub"},login(false,["session=X; Path=/sub"])).cookie,"session=X");
 });
 test("Agent 会话期限按 Max-Age/Expires 校验；无期限会话仅在上游认证有效时复用",async t=>{
   const now=Date.parse("2026-09-30T02:00:00Z");
   t.mock.timers.enable({apis:["Date"],now});
   const f=fixture(),a=f.seed("AgentRouter"),c=decode(f.ctx(),a.credential);
-  assert.equal(agentSession(c,login()).expiresAt,null);
-  assert.equal(agentSession(c,login(false,["session=X; Max-Age=60"])).expiresAt,now+60000);
-  assert.equal(agentSession(c,login(false,["session=X; Expires=Wed, 30 Sep 2026 02:10:00 GMT"])).expiresAt,now+600000);
-  assert.equal(agentSession(c,login(false,["session=X; Max-Age=60; Expires=Thu, 01 Jan 1970 00:00:00 GMT"])).expiresAt,now+60000);
-  await persistAgentSession(f.ctx(),await readAccount(f.ctx(),a.id),agentSession(c,login(false,["session=X; Max-Age=60"])));
+  assert.equal(loginSession(c,login()).expiresAt,null);
+  assert.equal(loginSession(c,login(false,["session=X; Max-Age=60"])).expiresAt,now+60000);
+  assert.equal(loginSession(c,login(false,["session=X; Expires=Wed, 30 Sep 2026 02:10:00 GMT"])).expiresAt,now+600000);
+  assert.equal(loginSession(c,login(false,["session=X; Max-Age=60; Expires=Thu, 01 Jan 1970 00:00:00 GMT"])).expiresAt,now+60000);
+  await persistSession(f.ctx(),await readAccount(f.ctx(),a.id),loginSession(c,login(false,["session=X; Max-Age=60"])));
   t.mock.timers.tick(60000);
   const out=await refreshBalance(f.ctx(),a.id);
   assert.equal(out.results[0].status,"Failed");assert.match(out.results[0].message,/会话已过期.*登录并签到/);
@@ -314,7 +315,7 @@ test("Agent 会话期限按 Max-Age/Expires 校验；无期限会话仅在上游
 });
 async function seedSession(f,a,headers) {
   const record=await readAccount(f.ctx(),a.id);
-  await persistAgentSession(f.ctx(),record,agentSession(record.config,login(false,headers)));
+  await persistSession(f.ctx(),record,loginSession(record.config,login(false,headers)));
 }
 test("Agent 缺失/损坏会话不发送请求，保留旧余额并明确提示登录",async()=>{
   for(const raw of [undefined,"invalid",JSON.stringify({cookie:"session=X",userId:"1",expiresAt:null})]){
@@ -343,10 +344,10 @@ test("Agent 上游认证失效清除会话；后续刷新不登录且不再发�
 });
 test("Agent 签到后余额认证失败也清除刚保存的会话，不丢失签到确认",async()=>{
   const f=fixture(),a=f.seed("AgentRouter",{queryBalance:true});
-  f.handler=async spec=>spec.method==="POST"?login():response("",401);
+  f.handler=async spec=>spec.url.endsWith("/api/user/login")?login():spec.method==="POST"?cookieHandler(spec):response("",401);
   assert.equal((await runOne(f.ctx(),a.id)).status,"Success");
   assert.equal(a.credential.fields.balanceSession,undefined);assert.equal(storedBalance(a).state,"Unknown");
-  assert.equal(a.credential.fields.lastSuccessDay,day());assert.equal(f.calls.length,2);
+  assert.equal(a.credential.fields.lastSuccessDay,day());assert.equal(f.calls.length,3);
 });
 test("Agent 余额 WAF/限流/服务器错误保留会话，取消透传，不重放登录",async()=>{
   for(const reply of [response("acw_sc__v2",403),response("",429),response("",500),null]){
@@ -371,14 +372,14 @@ test("Agent 会话绑定账号身份和网络设置，普通编辑保留，认�
     const record=await readAccount(f.ctx(),a.id);
     const out=await plugin.saveAccount(f.ctx({id:a.id,version:String(a.version),...change}));
     assert.equal(out.statusCode,200);assert.equal(a.credential.fields.balanceSession,undefined);
-    await assert.rejects(persistAgentSession(f.ctx(),record,agentSession(record.config,login())),/配置变化/);
+    await assert.rejects(persistSession(f.ctx(),record,loginSession(record.config,login())),/配置变化/);
   }
   const f=fixture(),a=f.seed("AgentRouter");await seedSession(f,a);
   const raw=a.credential.fields.balanceSession;
   assert.equal((await plugin.saveAccount(f.ctx({id:a.id,version:String(a.version),label:"renamed",queryBalance:true,autoCheckIn:false}))).statusCode,200);
   assert.equal(a.credential.fields.balanceSession,raw);
   const b=f.seed("AgentRouter",{username:"another"});b.credential.fields.balanceSession=raw;
-  assert.throws(()=>readAgentSession(f.ctx(),{config:decode(f.ctx(),b.credential),credential:b.credential}),/缺少有效/);
+  assert.throws(()=>readSession(f.ctx(),{config:decode(f.ctx(),b.credential),credential:b.credential}),/缺少有效/);
 });
 test("Agent 会话 CAS 合并编辑、持续冲突不重发登录，不用旧结果覆盖并发认证变化",async()=>{
   const f=fixture(),a=f.seed("AgentRouter");let changed=false;
@@ -387,16 +388,16 @@ test("Agent 会话 CAS 合并编辑、持续冲突不重发登录，不用旧结
     changed=true;a.version++;
     a.credential.fields.config=JSON.stringify({...JSON.parse(a.credential.fields.config),queryBalance:true});
   };
-  f.handler=async()=>login();
+  f.handler=async spec=>spec.url.endsWith("/api/user/login")?login():cookieHandler(spec);
   assert.equal((await runOne(f.ctx(),a.id)).status,"Success");
   assert.equal(JSON.parse(a.credential.fields.config).queryBalance,true);assert.ok(a.credential.fields.balanceSession);
-  assert.equal(f.calls.length,1);
+  assert.equal(f.calls.length,2);
   const g=fixture(),b=g.seed("AgentRouter");
   g.casHook=async(_,__,credential)=>{if(credential.fields.balanceSession)b.version++};
   g.handler=async()=>login();
   const out=await runOne(g.ctx(),b.id);
-  assert.equal(out.status,"Success");assert.match(out.warning,/并发冲突/);
-  assert.equal(b.credential.fields.lastSuccessDay,day());assert.equal(g.calls.length,1);
+  assert.equal(out.status,"Uncertain");assert.match(out.message,/并发冲突/);
+  assert.equal(b.credential.fields.lastSuccessDay,undefined);assert.equal(g.calls.length,1);
   assert.equal(b.credential.fields.balanceSession,undefined);
   const h=fixture(),c=h.seed("AgentRouter",{queryBalance:true});let switched=false;
   h.casHook=async(_,__,credential)=>{
@@ -405,7 +406,7 @@ test("Agent 会话 CAS 合并编辑、持续冲突不重发登录，不用旧结
     c.credential.fields.config=JSON.stringify({...JSON.parse(c.credential.fields.config),password:"CHANGED"});
   };
   h.handler=async()=>login();
-  assert.match((await runOne(h.ctx(),c.id)).warning,/配置变化/);
+  assert.match((await runOne(h.ctx(),c.id)).message,/配置变化/);
   assert.equal(c.credential.fields.balanceSession,undefined);assert.equal(h.calls.length,1);
 });
 test("Agent 余额认证失败 CAS 不删除并发写入的新会话",async()=>{

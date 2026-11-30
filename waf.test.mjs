@@ -26,6 +26,7 @@ const dynamic = `acw_sc__v2=${vectors[0][1]}`;
 const noSession = () => response({success:false,message:"未登录"},401);
 const success = () => response({success:true,message:"签到成功"});
 const balance = () => response({success:true,data:{quota:12500000}});
+const metadata = () => response({success:true,data:{quota_per_unit:500000,quota_display_type:"USD"}});
 const last = account => JSON.parse(account.credential.fields.lastResult);
 const savedBalance = account => JSON.parse(account.credential.fields.balance);
 const posts = f => f.calls.filter(call=>call.method==="POST");
@@ -33,6 +34,7 @@ function passing(f) {
   f.handler = async spec => {
     if (f.calls.length === 1) return response(html);
     if (f.calls.length === 2) return noSession();
+    if (spec.url.endsWith("/api/status")) return metadata();
     return spec.method === "POST" ? success() : balance();
   };
 }
@@ -41,11 +43,12 @@ for(const route of ["direct","pool"])test(`令牌 ${route} 复用现有 WAF 预�
   f.handler=async spec=>{
     if(f.calls.length===1)return response(html);
     if(f.calls.length===2)return noSession();
+    if(spec.url.endsWith("/api/status"))return metadata();
     assert.equal(spec.method,"GET");assert.match(spec.url,/\/api\/token\/\?p=0/);
     return response({success:true,data:[]});
   };
   const result=await plugin.listTokens(f.ctx(undefined,{query:{accountId:account.id}}));
-  assert.equal(result.statusCode,200);assert.equal(f.calls.length,3);
+  assert.equal(result.statusCode,200);assert.equal(f.calls.length,4);
   assert.equal(f.calls[0].headers.cookie,undefined);assert.equal(f.calls[1].headers.cookie,dynamic);
   assert.equal(f.calls[1].headers["new-api-user"],undefined);
   assert.ok(f.calls[2].headers.cookie.includes(dynamic));
@@ -101,14 +104,15 @@ for (const route of ["direct","pool"]) test(`AnyRouter ${route} 两次预检、�
   const initial=a.credential.fields.config;passing(f);
   const out=await runBatch(f.ctx(),[a.id]);assert.equal(out.results[0].status,"Success");
   assert.deepEqual(f.calls.map(call=>[call.method,new URL(call.url).pathname]),[
-    ["GET","/api/user/self"],["GET","/api/user/self"],["POST","/api/user/sign_in"],["GET","/api/user/self"]
+    ["GET","/api/user/self"],["GET","/api/user/self"],["POST","/api/user/checkin"],["GET","/api/user/self"],["GET","/api/status"]
   ]);
   assert.equal(f.calls[0].headers.cookie,undefined);assert.equal(f.calls[1].headers.cookie,dynamic);
   for (const spec of f.calls.slice(0,2)) assert.equal(spec.headers["new-api-user"],undefined);
-  for (const spec of f.calls.slice(2)) {
+  for (const spec of f.calls.slice(2,4)) {
     assert.equal(spec.headers.cookie,`session=COOKIE_SECRET; ${dynamic}`);
     assert.equal(spec.headers["new-api-user"],"90071992547409931234");
   }
+  assert.equal(f.calls[4].headers.cookie,dynamic);assert.equal(f.calls[4].headers["new-api-user"],undefined);
   assert.ok(f.calls.every(call=>call.headers["user-agent"]===(route==="pool"?"Custom-UA":DEFAULT_USER_AGENT)));
   assert.ok(f.calls.every(call=>call.route===route && call.followRedirects===false && call.allowDirectFallback===false));
   assert.equal(new Set(f.calls.map(call=>call.client)).size,1);
@@ -232,7 +236,7 @@ for (const condition of ["origin","lock"]) test(`预检后 ${condition} 失效�
 test("独立余额刷新支持 WAF，失败保留旧余额", async () => {
   const f=fixture(),a=f.seed("AnyRouter");passing(f);
   assert.equal((await refreshBalance(f.ctx(),a.id)).results[0].status,"Success");
-  assert.equal(f.calls.length,3);assert.equal(posts(f).length,0);assert.equal(savedBalance(a).snapshot.amount,"25");
+  assert.equal(f.calls.length,4);assert.equal(posts(f).length,0);assert.equal(savedBalance(a).snapshot.amount,"25");
   assert.equal(f.calls[2].headers.cookie,`session=COOKIE_SECRET; ${dynamic}`);
   assert.equal(a.credential.fields.lastResult,undefined);
   f.handler=async()=>response("captcha",403);
@@ -245,7 +249,7 @@ test("自定义 AnyRouter 子路径与精确 origin 一致", async () => {
   const f=fixture(),a=f.seed("AnyRouter",{baseUrl:"https://custom.example/sub"});passing(f);
   assert.equal((await runOne(f.ctx(),a.id)).status,"Success");
   assert.deepEqual(f.calls.map(call=>call.url),[
-    "https://custom.example/sub/api/user/self","https://custom.example/sub/api/user/self","https://custom.example/sub/api/user/sign_in"
+    "https://custom.example/sub/api/user/self","https://custom.example/sub/api/user/self","https://custom.example/sub/api/user/checkin"
   ]);
   assert.ok(f.calls.every(call=>call.headers.origin==="https://custom.example" && call.headers.referer==="https://custom.example/sub/"));
 });
@@ -255,24 +259,24 @@ for (const siteType of ["NewAPI","AnyRouter","AgentRouter"]) test(`${siteType} �
   f.handler=async spec=>{
     if(f.calls.length===1)return response(html,403);
     if(f.calls.length===2)return noSession();
-    if(spec.method==="POST"){
-      if(siteType!=="AgentRouter")return success();
+    if(spec.url.endsWith("/api/user/login")){
       const r=response({success:true,data:{id:42,checked_in:false}});
       r.headers={"set-cookie":["session=LOGIN_SESSION; Path=/; HttpOnly; Secure"]};return r;
     }
+    if(spec.method==="POST")return success();
     if(spec.url.endsWith("/api/status"))return response({success:true,data:{quota_per_unit:500000,quota_display_type:"USD"}});
     return balance();
   };
   const result=await runOne(f.ctx(),a.id);assert.equal(result.status,"Success");
   const post=posts(f)[0];
-  assert.equal(posts(f).length,1);
-  assert.equal(post.url.endsWith(siteType==="AgentRouter"?"/api/user/login":siteType==="AnyRouter"?"/api/user/sign_in":"/api/user/checkin"),true);
+  assert.equal(posts(f).length,siteType==="AgentRouter"?2:1);
+  assert.equal(post.url.endsWith(siteType==="AgentRouter"?"/api/user/login":"/api/user/checkin"),true);
   assert.equal(post.headers.cookie,siteType==="AgentRouter"?dynamic:`session=COOKIE_SECRET; ${dynamic}`);
   if(siteType==="AgentRouter"){
     assert.deepEqual(post.body,{username:"ethan@example.test",password:"PASSWORD_SECRET"});
     assert.equal(post.headers["new-api-user"],undefined);
   }else assert.equal(post.body,undefined);
-  const self=f.calls[3];
+  const self=f.calls[siteType==="AgentRouter"?4:3];
   assert.equal(self.headers.cookie,siteType==="AgentRouter"?`session=LOGIN_SESSION; ${dynamic}`:`session=COOKIE_SECRET; ${dynamic}`);
   assert.equal(self.headers["new-api-user"],siteType==="AgentRouter"?"42":"90071992547409931234");
   const metadata=f.calls.find(call=>call.url.endsWith("/api/status"));
@@ -308,7 +312,7 @@ for (const siteType of ["NewAPI","AnyRouter","AgentRouter"]) test(`${siteType} �
   assert.notEqual(refreshed[0].client,f.calls[0].client);
   assert.equal(a.credential.fields.lastResult,previous);
   assert.equal(a.credential.fields.balanceSession,balanceSession);
-  assert.equal(posts(f).length,1);
+  assert.equal(posts(f).length,siteType==="AgentRouter"?2:1);
 });
 test("AgentRouter 滑动验证原文返回，不误用 acw_sc__v2 算法",async()=>{
   const f=fixture(),a=f.seed("AgentRouter");
@@ -324,7 +328,10 @@ test("AgentRouter WAF 等待同步续期站点登录锁与账号锁",async t=>{
   f.handler=async spec=>{
     if(f.calls.length===1)return response(html);
     if(f.calls.length===2)return noSession();
-    return response({success:true,data:{checked_in:false}});
+    if(spec.url.endsWith("/api/user/login")){
+      const reply=response({success:true,data:{id:"42"}});reply.headers={"set-cookie":["session=TEST; Path=/"]};return reply;
+    }
+    return success();
   };
   f.onDelay=ms=>{now+=ms};
   const ctx=f.ctx(),renewed=[],original=ctx.state.shared.compareExchange;
@@ -338,6 +345,7 @@ test("AnyRouter 空消息成功响应保留原文，更新余额并确认今日�
   const handler=f.handler;
   f.handler=async spec=>{
     if(spec.method==="POST")return response('{"message":"","success":true}');
+    if(spec.url.endsWith("/api/status"))return metadata();
     if(f.calls.length>3)return response({success:true,message:"",data:{quota:250310038,used_quota:824689962}});
     return handler(spec);
   };

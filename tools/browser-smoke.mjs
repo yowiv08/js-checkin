@@ -102,7 +102,7 @@ try{
   assert.equal(await evaluate("document.querySelector('#editorTitle').textContent"),"账号编辑");
   assert.equal(await evaluate("document.querySelector('#providerHint')"),null);
   await evaluate("document.querySelector('[name=\"authMode\"]').value='password';document.querySelector('[name=\"authMode\"]').dispatchEvent(new Event('change'));");
-  assert.equal(await evaluate("document.querySelector('.agent-field').hidden"),false);
+  assert.equal(await evaluate("document.querySelector('.password-field').hidden"),false);
   assert.equal(await evaluate("document.querySelector('.cookie-field').hidden"),true);
   await evaluate("document.querySelector('[name=\"username\"]').value='demo-login';document.querySelector('[name=\"password\"]').value='DEMO_ONLY'");
   await screenshot("editor-password");

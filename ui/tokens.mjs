@@ -39,7 +39,7 @@ export function mount({api,notify,ask}) {
     if(!next)selected=accounts[0]?.id||"";
     const select=$("#tokenAccount");select.replaceChildren();
     if(!accounts.length)select.append(new Option("请先添加签到账号",""));
-    for(const account of accounts)select.append(new Option(`${account.label} · ${account.siteType}${account.available?"":" · 已停用"}`,account.id));
+    for(const account of accounts)select.append(new Option(`${account.label} · New API${account.available?"":" · 已停用"}`,account.id));
     select.value=selected;buttons();
     if(view&&changed)load(1);
   }

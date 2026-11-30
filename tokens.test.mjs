@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import {fixture,response,cancellation} from "./test-host.mjs";
 import * as plugin from "./src/plugin.mjs";
-import {readAccount,persistAgentSession} from "./src/accounts.mjs";
-import {agentSession,exactJson} from "./src/balance.mjs";
+import {readAccount,persistSession} from "./src/accounts.mjs";
+import {loginSession,exactJson} from "./src/balance.mjs";
 import {refreshBalance} from "./src/runner.mjs";
 import {acquire,accountLock} from "./src/common.mjs";
 import {tokenInteger,tokenName,ipWhitelist,expiryInput,expiryDisplay,amountQuota,quotaAmount,currencyFor} from "./src/token-values.mjs";
@@ -21,7 +21,7 @@ async function tokenFixture(siteType="NewAPI",{legacy=false,config={},masked=fal
     const record=await readAccount(f.ctx(),account.id);
     const login=response({success:true,data:{id:"90071992547409931234",checked_in:false}});
     login.headers={"set-cookie":["session=AGENT_SECRET; Path=/; Secure; HttpOnly"]};
-    await persistAgentSession(f.ctx(),record,agentSession(record.config,login));
+    await persistSession(f.ctx(),record,loginSession(record.config,login));
   }
   const records=[token];
   f.handler=async spec=>{

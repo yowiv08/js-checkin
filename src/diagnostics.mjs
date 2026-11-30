@@ -4,6 +4,11 @@ export function responseMessage(response) {
   if (typeof value !== "string" && response?.body !== undefined) value = JSON.stringify(response.body);
   if (typeof value !== "string" && response?.data !== undefined)
     value = typeof response.data === "string" ? response.data : JSON.stringify(response.data);
+  // Login diagnostics may contain a usable access token even when later
+  // validation fails. Keep that token out of job progress and saved results.
+  if (typeof value === "string") value = value.replace(
+    /("(?:access_token|refresh_token|id_token)"\s*:\s*")(?:[^"\\]|\\.)*("|$)/gi,
+    "$1[已隐藏]$2");
   if (typeof value === "string" && value.length)
     return value.length > RESPONSE_LIMIT ? value.slice(0, RESPONSE_LIMIT) + "\n…" : value;
   const status = response?.statusCode ?? response?.status;

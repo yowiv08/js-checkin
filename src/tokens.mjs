@@ -1,6 +1,7 @@
 import { InputError, input, id, text, object, enabled, identity, acquire, renew, release, accountLock, cancelled, passwordAuth, networkBinding } from "./common.mjs";
-import { readAccount, readAgentSession, forgetAgentSession } from "./accounts.mjs";
-import { exactJson, requireAgentSession } from "./balance.mjs";
+import { readAccount, readSession, forgetSession } from "./accounts.mjs";
+import { exactJson } from "./json.mjs";
+import { requireSession, authHeaders } from "./session.mjs";
 import { prepareWaf, wafHeaders } from "./waf.mjs";
 import { currencyFor, tokenInteger, tokenId, amountQuota, quotaAmount } from "./token-values.mjs";
 import { tokenView, editableChanges, editableRevision, tokenWire } from "./token-fields.mjs";
@@ -64,7 +65,7 @@ async function withAccount(ctx,accountId,handler) {
       if(!(await ctx.http.approvedOrigins()).includes(origin))throw new InputError(403,"站点 origin 未授权");
     };
     await touch();
-    const auth=passwordAuth(config)?readAgentSession(ctx,record,basePath+"/api/token/"):config;
+    const auth=passwordAuth(config)?readSession(ctx,record,basePath+"/api/token/"):config;
     let prepared;
     const open=async()=>{
       if(prepared)return;
@@ -82,10 +83,10 @@ async function withAccount(ctx,accountId,handler) {
     };
     const request=async(method,path,bodyText=undefined,authenticated=true)=>{
       await open();await touch();
-      if(authenticated&&passwordAuth(config))requireAgentSession(auth,basePath+path.split("?")[0]);
+      if(authenticated&&passwordAuth(config))requireSession(auth,basePath+path.split("?")[0]);
       const headers=wafHeaders(prepared,{
         accept:"application/json",origin,referer:config.baseUrl+"/",
-        ...(authenticated?{cookie:auth.cookie,"new-api-user":auth.userId}:{})
+        ...(authenticated?authHeaders(auth):{})
       });
       const response=await client.request({
         method,url:config.baseUrl+path,headers,responseType:"text",timeoutMs:15000,
@@ -95,7 +96,7 @@ async function withAccount(ctx,accountId,handler) {
       try{return business(response);}
       catch(error){
         if(error instanceof TokenError&&error.code==="AUTH_EXPIRED"&&passwordAuth(config))
-          await forgetAgentSession(ctx,record);
+          await forgetSession(ctx,record);
         throw error;
       }
     };
@@ -122,8 +123,6 @@ async function detail(service,token) {
   return value;
 }
 async function conversion(service,fresh=false) {
-  const fixed=currencyFor(service.record.config,null);
-  if(fixed)return fixed;
   const key="token-currency:"+service.binding,store=service.ctx.state.shared;
   if(!fresh){
     const cached=await store.get(key);

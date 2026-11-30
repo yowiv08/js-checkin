@@ -51,8 +51,6 @@ export function tokenId(value) {
   return value;
 }
 export function currencyFor(config,meta) {
-  if(config.siteType==="AnyRouter"&&config.baseUrl==="https://anyrouter.top")
-    return {unit:"USD",quotaPerUnit:"500000",rate:"1"};
   if(!meta||meta.display_in_currency===false)return null;
   const kind=meta.quota_display_type??(meta.display_in_currency===true?"USD":"TOKENS");
   let unit=kind,rate="1";

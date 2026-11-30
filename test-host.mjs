@@ -23,7 +23,7 @@ export function fixture({ rawHttp = false } = {}) {
   });
   f.seed = (siteType = "NewAPI", overrides = {}, accountId = `account-${++nextId}`) => {
     const config = {
-      siteType, baseUrl: DEFAULTS[siteType] || "https://new.example", enabled: true, autoCheckIn: true,
+      siteType, baseUrl: DEFAULTS[siteType] || ({AnyRouter:"https://anyrouter.top",AgentRouter:"https://agentrouter.org"})[siteType] || "https://new.example", enabled: true, autoCheckIn: true,
       queryBalance: false,
       route: "direct", userAgent: "", cookie: siteType === "AgentRouter" ? "" : "session=COOKIE_SECRET",
       userId: siteType === "AgentRouter" ? "" : "90071992547409931234",

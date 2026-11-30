@@ -1,10 +1,10 @@
 # 中转站签到
 
-Router2API 签到插件，支持账号管理、自动签到、余额查询、API 令牌和 JSON 配置。
+Router2API 通用 New API 签到插件，支持账号管理、自动签到、余额查询、API 令牌和 JSON 配置。
 
 ## 功能
 
-- 添加、编辑、删除账号，按站点类型和名称筛选。
+- 添加、编辑、删除账号，按名称和站点地址搜索。
 - 单账号签到、全部签到、任务进度与取消。
 - 所有账号统一每天 10:10 自动签到，时区 UTC+8。
 - 查看下三次统一签到时间。
@@ -13,27 +13,32 @@ Router2API 签到插件，支持账号管理、自动签到、余额查询、API
 - 可视化与 JSON 双向编辑，支持导入、导出和复制配置。
 - 启用开关、自动签到开关、签到后更新余额开关。
 - 直连和代理池两种网络路线；代理池可选全部来源、仅手动节点或指定订阅范围。
-- New API、AnyRouter、AgentRouter 共用 acw_sc__v2 自动验证，支持签到、登录和余额查询。
+- 保留 acw_sc__v2 静态验证、预检和 Cookie 合并，支持签到、登录、余额查询和 API 令牌管理。
 - 执行结果显示 HTTP 状态、响应正文和网络错误。
-- 密码登录失败直接显示上游响应正文；无响应时显示真实网络错误。
+- 密码登录失败显示原因和上游响应正文；响应中的登录令牌隐藏，无响应时显示真实网络错误。
 - 按账号管理 API 令牌：新建、编辑、复制密钥、启用、禁用和删除。
 
-## 站点类型
+## 通用 New API
 
-| 类型 | 登录信息 | 签到方式 | 余额更新 |
+| 认证方式 | 登录信息 | 签到方式 | 余额更新 |
 | --- | --- | --- | --- |
-| New API | Cookie + User ID 或账号密码 | Cookie 签到或登录后签到 | 签到后更新或手动刷新 |
-| AnyRouter | Cookie + User ID 或账号密码 | Cookie 签到或登录后签到 | 签到后更新或手动刷新 |
-| AgentRouter | Cookie + User ID 或账号密码 | 密码登录触发签到；Cookie 使用独立签到接口 | 签到后更新或手动刷新 |
+| Cookie / CK | Cookie + User ID | 调用 `/api/user/checkin` | 签到后更新或手动刷新 |
+| 账号密码 | 用户名或邮箱 + 密码 | 登录后携带 Cookie 或 Bearer 调用 `/api/user/checkin` | 复用登录会话 |
 
-AnyRouter 默认地址为 `https://anyrouter.top`，AgentRouter 默认地址为 `https://agentrouter.org`。
+所有账号统一为 New API，添加时填写实际 HTTPS 站点地址。
 
 Cookie 使用请求头 Cookie，User ID 使用请求头 New-Api-User。User-Agent 可选填。
 
-每个站点均可选择「Cookie / CK」或「账号密码」。密码模式通过 `/api/user/login` 获取 session 和 User ID，无需手填 Cookie。
-New API 登录后调用 `/api/user/checkin`，AnyRouter 调用 `/api/user/sign_in`；登录成功不等于签到成功。
-AgentRouter 的密码模式保留登录触发签到行为；Cookie 模式需要站点提供 `/api/user/checkin`，不支持时直接报错。
-当前密码模式兼容返回 `data.id` 与 session Cookie 的 New API 模板；要求验证码、二次验证、加密密码或仅返回 Bearer 令牌的版本不会继续签到。
+密码模式通过 `/api/user/login` 获取认证信息，无需手填 Cookie，兼容以下响应：
+
+- 旧版：`data.id` 与响应头中的 session Cookie。
+- 新版：`data.user.id` 与 `data.access_token`，使用 `Authorization: Bearer …` 发送后续请求；有 `data.access_expires_at` 时按其有效期校验。
+
+登录完成后必须调用 `/api/user/checkin`，只根据签到接口结果记录成功。登录响应中的 `checked_in` 等旧字段不作为签到成功依据。
+站点必须提供通用签到接口；要求验证码、二次验证或加密密码的登录版本会显示错误，不继续提交签到。
+
+旧 AnyRouter、AgentRouter 配置自动按通用 New API 读取，保留原地址、认证方式和凭据，下次保存时统一 `siteType`。兼容已有 Cookie 登录会话和已确认的签到记录。
+所有站点继续使用同一套 acw_sc__v2 验证，不执行远端挑战脚本。
 
 ## 定时设置
 
@@ -45,7 +50,7 @@ AgentRouter 的密码模式保留登录触发签到行为；Cookie 模式需要�
 调度延迟不超过 30 分钟时仍归入当天同一计划，重复触发不重复入队；
 错过该窗口不会在其他时间补发。
 
-AnyRouter 签到接口返回 HTTP 2xx 和 `{"message":"","success":true}` 时显示「签到成功」。
+签到接口返回 HTTP 2xx、`success: true` 且没有业务错误时显示「签到成功」，支持空消息响应。
 超时、取消、未知响应等无法确认是否生效的 POST 仍需人工确认，不会因跨日自动重试。
 单次 HTTP 超时会记录该账号的失败或不确定结果，然后继续处理下一账号；真正取消任务时立即停止后续请求。
 
@@ -67,9 +72,9 @@ AnyRouter 签到接口返回 HTTP 2xx 和 `{"message":"","success":true}` 时显
 
 - 账号卡片显示可用余额、币种、原始 quota 和更新时间。
 - New API 按站点设置显示 USD、CNY、自定义币种或 quota。
-- AnyRouter 官方站点按 `500000 quota / USD` 换算。
+- 所有站点通过 `/api/status` 取得显示单位与汇率；缺失时保留原始 quota。
 - 所有站点均可手动刷新余额，不触发签到。
-- 所有密码模式账号复用登录签到时保存的会话；未保存会话或会话失效时需先登录并签到。会话不包含在导出配置中。
+- 所有密码模式账号复用登录签到时保存的 Cookie 或 Bearer 会话；未保存会话或会话失效时需先登录并签到。登录令牌不包含在导出配置、任务结果或日志中。
 - 刷新失败时保留上次余额并显示错误，尚未获取时显示 `—`。
 
 ## API 令牌
@@ -82,7 +87,7 @@ AnyRouter 签到接口返回 HTTP 2xx 和 `{"message":"","success":true}` 时显
 - 密钥默认隐藏，点击「复制」直接写入剪贴板；「更多」中可查看密钥、启停及删除。密钥不写入日志、任务记录或配置导出。
 - 分组、模型及显示汇率短期缓存 60 秒；手动刷新清除页面选项缓存。保存时重新检查令牌配置和额度换算信息。
 - 操作凭证由服务端签发，不依赖浏览器时间；正常编辑无须因十分钟限制反复关闭编辑器。
-- 密码模式使用已保存且路径适用的登录会话；旧会话缺少路径信息时，需在下次正常登录签到后使用令牌管理。
+- 密码模式使用已保存的有效 Bearer 会话或路径适用的 Cookie 会话；旧 Cookie 会话缺少路径信息时，需在下次正常登录签到后使用令牌管理。
 - 写请求不会自动重发。出现「待核对」时先刷新列表核实，不要直接再次新建令牌。
 - 编辑前会重读站点配置，未修改额度时保留最新额度；上游不提供原子条件更新，提交期间仍可能存在并发消费。
 
@@ -108,7 +113,7 @@ AnyRouter 签到接口返回 HTTP 2xx 和 `{"message":"","success":true}` 时显
 ```
 
 密码模式设置 `"authMode": "password"`，填写 `username` 和 `password`，`cookie` 和 `userId` 留空。
-旧配置无须修改：原 Cookie 账号和 AgentRouter 密码账号保留原认证方式。
+旧配置无须重建账号：保存时统一为 `"siteType": "NewAPI"`，原 Cookie 和密码认证方式均保留。
 
 ## 安装
 

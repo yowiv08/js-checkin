@@ -59,7 +59,7 @@ for(const siteType of ["NewAPI","AnyRouter","AgentRouter"])test(`${siteType} UI 
   const p=await page(t,[account({siteType})]);
   p.click('[data-action="edit"]');
   p.$('[name="authMode"]').value="password";p.event(p.$('[name="authMode"]'),"change");
-  assert.equal(p.$(".cookie-field").hidden,true);assert.equal(p.$(".agent-field").hidden,false);
+  assert.equal(p.$(".cookie-field").hidden,true);assert.equal(p.$(".password-field").hidden,false);
   assert.equal(p.$('[name="cookie"]').value,"");assert.equal(p.$('[name="userId"]').value,"");
   p.$('[name="username"]').value="test-user";p.$('[name="password"]').value="TEST_PASSWORD";
   p.click("#jsonTab");
@@ -77,7 +77,7 @@ test("认证模式切换清空旧凭据；旧密码 JSON 不要求 Cookie/UID",a
   assert.equal(p.$('[name="username"]').value,"");assert.equal(p.$('[name="password"]').value,"");
   assert.equal(p.$(".cookie-field").hidden,false);
   p.click("#jsonTab");p.$("#jsonText").value=JSON.stringify({label:"legacy",siteType:"NewAPI",baseUrl:"https://new.example",username:"user",password:"PASS"});
-  p.click("#visualTab");assert.equal(p.$('[name="authMode"]').value,"password");assert.equal(p.$(".agent-field").hidden,false);
+  p.click("#visualTab");assert.equal(p.$('[name="authMode"]').value,"password");assert.equal(p.$(".password-field").hidden,false);
   p.event(p.$("#accountForm"),"submit");await until(()=>p.calls.some(c=>c.route==="accounts/save"));
   assert.equal(p.calls.find(c=>c.route==="accounts/save").body.authMode,"password");
 });
@@ -295,10 +295,11 @@ test("紧凑令牌表格显示创建时间、独立额度和更多菜单，不�
   p.dom.window.document.dispatchEvent(new p.dom.window.KeyboardEvent("keydown",{key:"Escape"}));
   assert.equal(p.$(".token-more").open,false);
 });
-test("漂亮空态、统计与账号筛选使用真实 DOM，外部文字不注入 HTML",async t=>{
-  const p=await page(t,[account({label:'<img src=x onerror="alert(1)">'}),account({id:"b",siteType:"AgentRouter",cookie:"",password:"PASSWORD",hasPassword:true})]);
+test("空态、统计与搜索使用真实 DOM，外部文字不注入 HTML",async t=>{
+  const p=await page(t,[account({label:'<img src=x onerror="alert(1)">'}),account({id:"b",label:"密码账号",siteType:"AgentRouter",cookie:"",password:"PASSWORD",hasPassword:true})]);
   assert.equal(p.$("#statTotal").textContent,"2");assert.equal(p.$("#cards").querySelectorAll("img").length,0);
-  p.click('[data-type="AgentRouter"]');assert.equal(p.$("#cards").children.length,1);assert.match(p.$("#cards").textContent,/登录并签到/);
+  assert.equal(p.$("#filters"),null);assert.equal(p.$('[name="siteType"]').type,"hidden");
+  p.$("#search").value="密码账号";p.event(p.$("#search"),"input");assert.equal(p.$("#cards").children.length,1);assert.match(p.$("#cards").textContent,/登录并签到/);
   p.$("#search").value="没有这个备注";p.event(p.$("#search"),"input");assert.match(p.$("#cards").textContent,/没有匹配/);
 });
 test("账号卡片成功置前、未签到居中、失败及认证异常置后，同类保持原顺序",async t=>{
@@ -324,7 +325,7 @@ test("账号卡片成功置前、未签到居中、失败及认证异常置后�
   await until(()=>p.calls.some(c=>c.route==="accounts/save"));
   assert.equal(p.calls.find(c=>c.route==="accounts/save").body.id,"success");
 });
-test("站点筛选和搜索后仍按签到结果排序，不额外请求站点",async t=>{
+test("旧站点统一展示为 New API，搜索后仍按签到结果排序",async t=>{
   const p=await page(t,[
     account({id:"failed",label:"主力失败",siteType:"AnyRouter",lastResult:{status:"AuthExpired"}}),
     account({id:"other",label:"主力成功",siteType:"AgentRouter",lastResult:{status:"Success"}}),
@@ -333,9 +334,9 @@ test("站点筛选和搜索后仍按签到结果排序，不额外请求站点",
     account({id:"success",label:"备用成功",siteType:"AnyRouter",lastResult:{status:"Success"}})
   ]);
   const order=()=>Array.from(p.$("#cards").children,card=>card.dataset.account);
-  p.click('[data-type="AnyRouter"]');assert.deepEqual(order(),["already","success","pending","failed"]);
-  p.$("#search").value="主力";p.event(p.$("#search"),"input");assert.deepEqual(order(),["already","pending","failed"]);
-  p.click('[data-type="all"]');assert.deepEqual(order(),["other","already","pending","failed"]);
+  assert.deepEqual(order(),["other","already","success","pending","failed"]);
+  assert.ok(Array.from(p.$("#cards").querySelectorAll(".badge")).every(b=>b.textContent==="New API"));
+  p.$("#search").value="主力";p.event(p.$("#search"),"input");assert.deepEqual(order(),["other","already","pending","failed"]);
   p.$("#search").value="";p.event(p.$("#search"),"input");assert.deepEqual(order(),["other","already","success","pending","failed"]);
   assert.equal(p.calls.length,1);assert.equal(p.calls[0].route,"accounts");
 });
@@ -376,12 +377,12 @@ test("可视化/JSON 双向切换保留完整凭据，非法 JSON 不丢失文�
   p.click("#jsonTab");p.$("#jsonText").value="{bad";p.click("#visualTab");
   assert.equal(p.$("#jsonEditor").hidden,false);assert.equal(p.$("#jsonText").value,"{bad");assert.match(p.$("#formError").textContent,/JSON/);
 });
-test("站点类型切换显示对应凭据，清除旧秘密；缺少必填项不会提交",async t=>{
+test("通用账号切换认证方式清除旧秘密；缺少必填项不会提交",async t=>{
   const p=await page(t);p.click("#add");p.$('[name="cookie"]').value="session=OLD";
-  p.$('[name="siteType"]').value="AgentRouter";p.event(p.$('[name="siteType"]'),"change");
-  assert.equal(p.$('[name="baseUrl"]').value,"https://agentrouter.org");assert.equal(p.$('[name="cookie"]').value,"");
-  assert.equal(p.$(".cookie-field").hidden,true);assert.equal(p.$(".agent-field").hidden,false);
-  p.$('[name="label"]').value="Agent";p.event(p.$("#accountForm"),"submit");
+  p.$('[name="authMode"]').value="password";p.event(p.$('[name="authMode"]'),"change");
+  assert.equal(p.$('[name="siteType"]').value,"NewAPI");assert.equal(p.$('[name="cookie"]').value,"");
+  assert.equal(p.$(".cookie-field").hidden,true);assert.equal(p.$(".password-field").hidden,false);
+  p.$('[name="label"]').value="通用账号";p.$('[name="baseUrl"]').value="https://new.example";p.event(p.$("#accountForm"),"submit");
   assert.match(p.$("#formError").textContent,/用户名/);assert.equal(p.calls.filter(c=>c.route==="accounts/save").length,0);
 });
 test("JSON 导入绑定当前编辑会话，不接受 ID/版本注入；保存携带完整密码",async t=>{

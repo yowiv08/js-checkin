@@ -2,9 +2,11 @@ import {
   InputError, day, enabled, acquire, renew, release, accountLock,
   cancelled, errorMessage, STATUS_LABELS, passwordAuth
 } from "./common.mjs";
-import { readAccount, persist, persistBalance, readAgentSession, persistAgentSession, forgetAgentSession } from "./accounts.mjs";
+import { readAccount, persist, persistBalance, readSession, persistSession, forgetSession } from "./accounts.mjs";
 import { requestFor, loginRequest, interpret, businessAccepted } from "./adapters.mjs";
-import { readBalance, agentSession, requireAgentSession, exactJson } from "./balance.mjs";
+import { readBalance } from "./balance.mjs";
+import { loginSession, requireSession } from "./session.mjs";
+import { exactJson } from "./json.mjs";
 import { scheduleStamp } from "./schedule.mjs";
 import { cronMatches, DEFAULT_CRON } from "./cron.mjs";
 import { prepareWaf } from "./waf.mjs";
@@ -83,10 +85,10 @@ export async function runOne(ctx, accountId, { automatic = false, acknowledgeUnc
     dispatched = true;
     let session = null;
     let checkinConfig = prepared.config;
-    if (passwordAuth(record.config) && record.config.siteType !== "AgentRouter") {
+    if (passwordAuth(record.config)) {
       const {route:loginRoute,...loginSpec} = loginRequest(prepared.config);
       const loginResponse = await client.request(loginSpec);
-      const result = interpret("NewAPI",loginResponse);
+      const result = interpret(loginResponse);
       let loginData;
       try { loginData = exactJson(loginResponse.bodyText); } catch {}
       if (!businessAccepted(loginResponse) || loginData?.error != null && loginData.error !== false ||
@@ -96,31 +98,31 @@ export async function runOne(ctx, accountId, { automatic = false, acknowledgeUnc
           loginData?.data?.two_factor_required || loginData?.require_2fa ? "Challenge"
           : ["AuthExpired","RateLimited","Uncertain"].includes(result.status) ? result.status : "Failed";
         outcome = finish(status,result.message,{httpStatus:result.httpStatus});
-        if(status==="AuthExpired")await forgetAgentSession(ctx,record);
+        if(status==="AuthExpired")await forgetSession(ctx,record);
         await renew(ctx,lease);await persist(ctx,record,outcome,null,attemptId);
         return outcome;
       }
       try {
-        session = agentSession(prepared.config,loginResponse);
-        const path = ctx.url.parse(record.config.baseUrl).path.replace(/\/$/,"") +
-          (record.config.siteType === "AnyRouter" ? "/api/user/sign_in" : "/api/user/checkin");
-        requireAgentSession(session,path);
-      } catch {
-        outcome = finish("Failed",result.message,{httpStatus:result.httpStatus});
+        session = loginSession(prepared.config,loginResponse);
+        const path = ctx.url.parse(record.config.baseUrl).path.replace(/\/$/,"") + "/api/user/checkin";
+        requireSession(session,path);
+      } catch (error) {
+        outcome = finish("Failed",errorMessage(error)+"\n"+result.message,{httpStatus:result.httpStatus});
         await renew(ctx,lease);await persist(ctx,record,outcome,null,attemptId);
         return outcome;
       }
       await renew(ctx,lease);
-      record.credential.fields.balanceSession = await persistAgentSession(ctx,record,session);
+      record.credential.fields.balanceSession = await persistSession(ctx,record,session);
       await renew(ctx,lease);if(gate)await renew(ctx,gate);
       if (!(await ctx.http.approvedOrigins()).includes(origin)) throw new InputError(403,"站点 origin 已撤销，未发送签到");
       checkinConfig = {...prepared.config,...session};
     }
+    if (session) requireSession(session,ctx.url.parse(record.config.baseUrl).path.replace(/\/$/,"") + "/api/user/checkin");
     const {route, ...spec} = requestFor(checkinConfig);
     const response = await client.request(spec);
-    const interpreted = interpret(record.config.siteType === "AgentRouter" && !passwordAuth(record.config) ? "NewAPI" : record.config.siteType, response);
+    const interpreted = interpret(response);
     outcome = finish(interpreted.status, interpreted.message, { httpStatus: interpreted.httpStatus });
-    if(passwordAuth(record.config)&&outcome.status==="AuthExpired")await forgetAgentSession(ctx,record);
+    if(passwordAuth(record.config)&&outcome.status==="AuthExpired")await forgetSession(ctx,record);
     const sameDay = day(Date.parse(startedAt)) === day();
     try {
       await renew(ctx, lease);
@@ -134,17 +136,6 @@ export async function runOne(ctx, accountId, { automatic = false, acknowledgeUnc
       ["Success","Already"].includes(outcome.status) ||
       outcome.status === "Uncertain" && businessAccepted(response)
     );
-    if (record.config.siteType === "AgentRouter" && passwordAuth(record.config) && accepted && !outcome.warning) {
-      try { session = agentSession(prepared.config,response); }
-      catch (error) { if (cancelled(error)) throw error; }
-      try {
-        await renew(ctx,lease);
-        record.credential.fields.balanceSession = await persistAgentSession(ctx,record,session);
-      } catch (error) {
-        if (cancelled(error)) throw error;
-        outcome.warning = errorMessage(error);
-      }
-    }
     if (record.config.queryBalance && !outcome.warning && accepted) {
       try {
         await renew(ctx,lease);
@@ -191,7 +182,7 @@ export async function refreshBalance(ctx, accountId) {
       throw new InputError(403,"origin 未授权，未查询余额");
     let update;
     try {
-      const session = passwordAuth(current.config) ? readAgentSession(ctx,current) : null;
+      const session = passwordAuth(current.config) ? readSession(ctx,current) : null;
       client = await createNetworkClient(ctx,current.config);
       const prepared = await prepareWaf(ctx,current.config,client,()=>renew(ctx,lease));
       update = prepared.error ? {checkedAt:new Date().toISOString(),error:prepared.error.message}

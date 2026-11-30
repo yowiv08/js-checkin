@@ -5,7 +5,7 @@ import { runOne, runBatch, refreshBalance } from "./src/runner.mjs";
 import { interpret } from "./src/adapters.mjs";
 import { acquire, release, day, accountLock, configFrom } from "./src/common.mjs";
 import { fixture, response, cancellation } from "./test-host.mjs";
-import { readAccount, readAgentSession } from "./src/accounts.mjs";
+import { readAccount, readSession } from "./src/accounts.mjs";
 
 for(const siteType of ["NewAPI","AnyRouter","AgentRouter"])test(`${siteType} 认证方式独立，支持 CK 与密码且不保留另一模式凭据`,()=>{
   const f=fixture();
@@ -18,7 +18,7 @@ for(const siteType of ["NewAPI","AnyRouter","AgentRouter"])test(`${siteType} 认
   assert.throws(()=>configFrom(f.ctx(),{...base,authMode:"cookie",cookie:""}),/Cookie/);
 });
 
-for(const siteType of ["NewAPI","AnyRouter"])test(`${siteType} 密码先登录再签到，精确 UID/会话用于余额及令牌，不把登录当签到`,async()=>{
+for(const siteType of ["NewAPI","AnyRouter","AgentRouter"])test(`${siteType} 配置统一先登录再签到，精确 UID/会话用于余额及令牌`,async()=>{
   const f=fixture(),a=f.seed(siteType,{authMode:"password",username:"login-user",password:"PASSWORD_ONLY",cookie:"",userId:"",queryBalance:true});
   const uid="90071992547409931234";
   f.handler=async spec=>{
@@ -35,10 +35,10 @@ for(const siteType of ["NewAPI","AnyRouter"])test(`${siteType} 密码先登录�
   };
   const result=await runOne(f.ctx(),a.id);assert.equal(result.status,"Success",JSON.stringify(result));
   const posts=f.calls.filter(c=>c.method==="POST");assert.equal(posts.length,2);
-  assert.ok(posts[0].url.endsWith("/api/user/login"));assert.ok(posts[1].url.endsWith(siteType==="NewAPI"?"/api/user/checkin":"/api/user/sign_in"));
+  assert.ok(posts[0].url.endsWith("/api/user/login"));assert.ok(posts[1].url.endsWith("/api/user/checkin"));
   assert.equal(posts[0].client,posts[1].client);assert.equal(posts[1].body,undefined);
   assert.equal(a.credential.fields.lastSuccessDay,day());
-  assert.equal(readAgentSession(f.ctx(),await readAccount(f.ctx(),a.id)).userId,uid);
+  assert.equal(readSession(f.ctx(),await readAccount(f.ctx(),a.id)).userId,uid);
   assert.equal(JSON.parse(a.credential.fields.balance).snapshot.amount,"1");
   await refreshBalance(f.ctx(),a.id);
   const tokens=await plugin.listTokens(f.ctx(undefined,{query:{accountId:a.id}}));
@@ -62,12 +62,14 @@ for(const siteType of ["NewAPI","AnyRouter"])for(const [label,body,code,status,c
   if(cookies)reply.headers={"set-cookie":["session=HEADER_SECRET; Path=/"]};
   f.handler=async()=>reply;
   const {results:[result]}=await runBatch(f.ctx(),[a.id]);assert.equal(result.status,status,JSON.stringify(result));
-  assert.equal(result.message,reply.bodyText);assert.equal(result.httpStatus,code);
+  if(label.startsWith("登录缺"))assert.ok(result.message.endsWith("\n"+reply.bodyText));
+  else assert.equal(result.message,reply.bodyText);
+  assert.equal(result.httpStatus,code);
   assert.equal(f.calls.length,1);assert.ok(f.calls[0].url.endsWith("/api/user/login"));
   assert.equal(a.credential.fields.lastSuccessDay,undefined);
   assert.equal(a.credential.fields.balanceSession,undefined);
   const saved=JSON.parse(a.credential.fields.lastResult);
-  assert.equal(saved.message,reply.bodyText);assert.equal(saved.httpStatus,code);
+  assert.equal(saved.message,result.message);assert.equal(saved.httpStatus,code);
   assert.doesNotMatch(JSON.stringify(result),/PASSWORD_SECRET|HEADER_SECRET/);
   assert.equal(f.logs.length,1);assert.doesNotMatch(JSON.stringify(f.logs),/LOGIN_SECRET|PASSWORD_SECRET|HEADER_SECRET/);
 });
@@ -118,7 +120,7 @@ test("密码会话路径不适用于签到时停止；未建立会话的余额�
   const reply=response({success:true,data:{id:"123"}});reply.headers={"set-cookie":["session=S; Path=/api/user/self"]};
   f.handler=async()=>reply;
   const result=await runOne(f.ctx(),a.id);assert.equal(result.status,"Failed");assert.equal(f.calls.length,1);
-  assert.equal(result.message,reply.bodyText);assert.equal(result.httpStatus,200);
+  assert.match(result.message,/路径作用域/);assert.ok(result.message.endsWith("\n"+reply.bodyText));assert.equal(result.httpStatus,200);
 });
 test("New API 密码会话失效后清缓存，修改认证方式不复用旧会话",async()=>{
   const f=fixture(),a=f.seed("NewAPI",{authMode:"password",username:"u",password:"p"});
@@ -143,19 +145,18 @@ test("只提供签到、清单入口不触发登录或模型调用", async () =>
   assert.equal(plugin.validateCredential(ctx,a.credential).success,true);
   assert.equal(f.calls.length,0);
 });
-for(const [type,path] of [["NewAPI","/api/user/checkin"],["AnyRouter","/api/user/sign_in"],["AgentRouter","/api/user/login"]]){
-  test(`${type} 关闭余额时单次 POST、正确认证与地址`,async()=>{
-    const f=fixture(),a=f.seed(type,{baseUrl:"https://site.example/sub"});
-    f.handler=async()=>response(type==="AgentRouter"?{success:true,data:{checked_in:false}}:{success:true,message:"签到成功"});
+for(const type of ["NewAPI","AnyRouter","AgentRouter"]){
+  test(`${type} Cookie 配置统一调用签到接口、正确认证与子路径`,async()=>{
+    const f=fixture(),a=f.seed(type,{baseUrl:"https://site.example/sub",authMode:"cookie",cookie:"session=COOKIE_SECRET",userId:"90071992547409931234"});
+    f.handler=async()=>response({success:true,message:"签到成功"});
     const result=await runOne(f.ctx(undefined,{phase:"Job"}),a.id);
     assert.equal(result.status,"Success");
     assert.equal(f.calls.length,1);assert.equal(f.probes.length,1);
     const requests=f.calls.filter(call=>call.method==="POST");assert.equal(requests.length,1);
-    const req=requests[0];assert.equal(req.url,"https://site.example/sub"+path);assert.equal(req.method,"POST");
+    const req=requests[0];assert.equal(req.url,"https://site.example/sub/api/user/checkin");assert.equal(req.method,"POST");
     assert.equal(req.followRedirects,false);assert.equal(req.allowDirectFallback,false);assert.equal(req.retry,undefined);
-    assert.equal(req.headers.origin,"https://site.example");assert.equal(req.headers.referer,"https://site.example/sub"+(type==="AgentRouter"?"/login":"/"));
-    if(type==="AgentRouter"){assert.deepEqual(req.body,{username:"ethan@example.test",password:"PASSWORD_SECRET"});assert.equal(req.headers.cookie,undefined)}
-    else{assert.equal(req.headers.cookie,"session=COOKIE_SECRET");assert.equal(req.headers["new-api-user"],"90071992547409931234");assert.equal(req.body,undefined)}
+    assert.equal(req.headers.origin,"https://site.example");assert.equal(req.headers.referer,"https://site.example/sub/");
+    assert.equal(req.headers.cookie,"session=COOKIE_SECRET");assert.equal(req.headers["new-api-user"],"90071992547409931234");assert.equal(req.body,undefined);
     assert.equal(a.credential.fields.lastSuccessDay,day());
   });
 }
@@ -165,13 +166,13 @@ const cases=[
   ["Any缺消息","AnyRouter",{success:true},200,"Success"],
   ["Any空消息业务失败","AnyRouter",{success:false,message:""},200,"Failed"],
   ["Any冲突错误","AnyRouter",{success:true,message:"",error:"denied"},200,"Failed"],
-  ["NewAPI空消息不套Any规则","NewAPI",{success:true,message:""},200,"Uncertain"],
+  ["通用签到接口空消息成功","NewAPI",{success:true,message:""},200,"Success"],
   ["Any未声明成功","AnyRouter",{message:"签到成功"},200,"Uncertain"],
   ["奖励为零仍有明确证据","NewAPI",{success:true,data:{quota_awarded:0}},200,"Success"],
-  ["缺少 Agent 标志","AgentRouter",{success:true,data:{}},200,"Uncertain"],
-  ["Agent 已签","AgentRouter",{success:true,data:{checked_in:true}},200,"Already"],
-  ["Agent 别名","AgentRouter",{success:true,data:{check_in:false}},200,"Success"],
-  ["Agent 非布尔标志","AgentRouter",{success:true,data:{checked_in:"false"}},200,"Uncertain"],
+  ["签到不要求旧版登录标志","NewAPI",{success:true,data:{}},200,"Success"],
+  ["签到响应含 checked_in","NewAPI",{success:true,data:{checked_in:true}},200,"Success"],
+  ["签到响应含 check_in","NewAPI",{success:true,data:{check_in:false}},200,"Success"],
+  ["签到响应兼容旧字段类型","NewAPI",{success:true,data:{checked_in:"false"}},200,"Success"],
   ["密码错误","AgentRouter",{success:false,message:"用户名或密码错误"},200,"AuthExpired"],
   ["Cookie 过期","NewAPI",{success:false,message:"未登录"},200,"AuthExpired"],
   ["Turnstile","NewAPI",{success:false,message:"Turnstile 验证失败"},200,"Challenge"],
@@ -186,11 +187,11 @@ const cases=[
   ["重定向","NewAPI","",302,"Failed"]
 ];
 for(const [label,type,body,code,status]of cases)test(`结果解释：${label}`,()=>{
-  const result=interpret(type,response(body,code));assert.equal(result.status,status);
+  const result=interpret(response(body,code));assert.equal(result.status,status);
 });
 test("业务失败不能因奖励字段被判成功，返回原始业务响应",()=>{
-  assert.equal(interpret("NewAPI",response({success:false,data:{reward:3},message:"COOKIE_SECRET"})).status,"Failed");
-  assert.equal(interpret("AgentRouter",response({success:false,message:"PASSWORD_SECRET"})).message,'{"success":false,"message":"PASSWORD_SECRET"}');
+  assert.equal(interpret(response({success:false,data:{reward:3},message:"COOKIE_SECRET"})).status,"Failed");
+  assert.equal(interpret(response({success:false,message:"PASSWORD_SECRET"})).message,'{"success":false,"message":"PASSWORD_SECRET"}');
 });
 test("完整凭据按用户要求返回管理员编辑界面；GET 不触发网络",async()=>{
   const f=fixture();f.seed();f.seed("AgentRouter");
@@ -213,9 +214,9 @@ test("更新密码留空保留、CAS 保留并发宿主状态，成功标记只�
   out=await plugin.saveAccount(f.ctx({id:a.id,version:String(a.version),password:"NEW_PASSWORD"}));
   assert.equal(out.statusCode,200);assert.equal(a.credential.fields.lastSuccessDay,undefined);
 });
-test("更换 origin / 类型 / 用户身份不得沿用旧秘密",async()=>{
+test("更换 origin / 认证方式 / 用户身份不得沿用旧秘密",async()=>{
   const f=fixture(),a=f.seed();
-  for(const change of [{baseUrl:"https://new-origin.example"},{siteType:"AnyRouter"},{userId:"2"}]){
+  for(const change of [{baseUrl:"https://new-origin.example"},{authMode:"password"},{userId:"2"}]){
     const out=await plugin.saveAccount(f.ctx({id:a.id,version:"1",...change,cookie:"",approveOrigin:true}));
     assert.equal(out.statusCode,400);
   }
@@ -334,7 +335,7 @@ for(const siteType of ["NewAPI","AnyRouter","AgentRouter"])
     assert.deepEqual(out.results.map(r=>r.status),Array(4).fill("Success"));
     assert.deepEqual(sent,Array(4).fill(start));assert.equal(clock-start,0);
     assert.equal(f.waits.filter(ms=>ms>0).length,0);
-    assert.equal(f.calls.filter(c=>c.method==="POST").length,siteType==="AgentRouter"?4:8);
+    assert.equal(f.calls.filter(c=>c.method==="POST").length,8);
     assert.equal([...f.state.keys()].some(key=>key.startsWith("agent-next:")||key.startsWith("agent:")),false);
     assert.ok(f.clients.every(c=>c.closed&&c.options.route===route));
   });
@@ -351,23 +352,32 @@ for(const legacy of ["future","malformed"])test(`旧版 ${legacy} 登录节流�
     };
   }
   f.onDelay=ms=>assert.equal(ms,0,"不得等待旧版冷却时间");
-  f.handler=async()=>response({success:true,data:{checked_in:false}});
+  f.handler=async spec=>{
+    const reply=response({success:true,data:{id:"123"}});
+    if(spec.url.endsWith("/api/user/login"))reply.headers={"set-cookie":["session=TEST; Path=/"]};
+    return reply;
+  };
   assert.equal((await runOne(ctx,a.id)).status,"Success");
-  assert.deepEqual(f.state.get(key).value,value);assert.equal(f.calls.length,1);
+  assert.deepEqual(f.state.get(key).value,value);assert.equal(f.calls.length,2);
 });
 test("同站点登录互斥，释放后下一账号立即执行",async()=>{
   const f=fixture(),a=f.seed("AgentRouter"),b=f.seed("AgentRouter",{username:"other"});
   let ready,complete;const started=new Promise(r=>ready=r);
-  f.handler=async()=>{
+  f.handler=async spec=>{
+    if(!spec.url.endsWith("/api/user/login"))return response({success:true});
     ready();await new Promise(r=>complete=r);
-    return response({success:true,data:{checked_in:false}});
+    const reply=response({success:true,data:{id:"123"}});reply.headers={"set-cookie":["session=TEST; Path=/"]};return reply;
   };
   const first=runOne(f.ctx(),a.id);await started;
   assert.equal((await runOne(f.ctx(),b.id)).status,"Skipped");assert.equal(f.calls.length,1);
   complete();assert.equal((await first).status,"Success");
-  f.handler=async()=>response({success:true,data:{checked_in:false}});
+  f.handler=async spec=>{
+    const reply=response({success:true,data:{id:"123"}});
+    if(spec.url.endsWith("/api/user/login"))reply.headers={"set-cookie":["session=TEST; Path=/"]};
+    return reply;
+  };
   assert.equal((await runOne(f.ctx(),b.id)).status,"Success");
-  assert.equal(f.calls.length,2);assert.equal(f.waits.filter(ms=>ms>0).length,0);
+  assert.equal(f.calls.length,4);assert.equal(f.waits.filter(ms=>ms>0).length,0);
 });
 test("AgentRouter 限流不循环重试、超时保留待核对",async()=>{
   for(const timeout of [false,true]){

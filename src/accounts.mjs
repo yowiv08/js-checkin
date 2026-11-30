@@ -1,10 +1,10 @@
 import {
   InputError, input, text, id, configFrom, decode, identity, resultData,
-  enabled, baseUrl, acquire, release, accountLock, cancelled, networkBinding
+  enabled, baseUrl, acquire, release, accountLock, cancelled, networkBinding, legacyIdentity
 } from "./common.mjs";
 import { legacySuccessDay } from "./uncertainty.mjs";
 import { SCHEDULE_LABEL } from "./cron.mjs";
-import { requireAgentSession } from "./balance.mjs";
+import { requireSession } from "./session.mjs";
 
 /** @param {import("./common.mjs").Context} ctx */
 export async function readAccount(ctx, accountId) {
@@ -70,9 +70,23 @@ export async function saveAccount(ctx) {
       delete fields.lastSuccessDay;
       delete fields.lastResult;
       delete fields.balance;
+    } else {
+      const successDay = legacySuccessDay(previous.config, previous.credential.fields);
+      if (successDay) {
+        fields.lastSuccessDay ||= successDay;
+        fields.lastResult = JSON.stringify({...resultData(previous.credential.fields), status:"Success"});
+      }
     }
     if (!previous || sessionIdentity(ctx,previous.config) !== sessionIdentity(ctx,config))
       delete fields.balanceSession;
+    else if (fields.balanceSession) {
+      // Rebind an existing legacy session before saving the canonical config.
+      try {
+        const saved = JSON.parse(fields.balanceSession);
+        if (saved?.identity !== sessionIdentity(ctx,config))
+          fields.balanceSession = JSON.stringify({...readSession(ctx,previous),identity:sessionIdentity(ctx,config)});
+      } catch { delete fields.balanceSession; }
+    }
     let saved;
     if (previous) {
       saved = await ctx.accounts.compareExchangeCredential(previous.account.id, previous.version, { kind: "Custom", fields });
@@ -100,14 +114,19 @@ function sessionIdentity(ctx, config) {
   return ctx.crypto.sha256(JSON.stringify([identity(ctx,config),...networkBinding(config)]));
 }
 /** @param {import("./common.mjs").Context} ctx */
-export function readAgentSession(ctx, record, requestPath = null) {
+export function readSession(ctx, record, requestPath = null) {
   let saved;
   try { saved = JSON.parse(record.credential.fields.balanceSession || "null"); } catch { }
-  return requireAgentSession(saved?.identity === sessionIdentity(ctx,record.config) ? saved : null,requestPath);
+  let matches = saved?.identity === sessionIdentity(ctx,record.config);
+  if (!matches) {
+    const legacy = legacyIdentity(ctx,record.credential);
+    matches = !!legacy && saved?.identity === ctx.crypto.sha256(JSON.stringify([legacy,...networkBinding(record.config)]));
+  }
+  return requireSession(matches ? saved : null,requestPath);
 }
 /** @param {import("./common.mjs").Context} ctx */
-export async function persistAgentSession(ctx, record, session) {
-  if (session) requireAgentSession(session);
+export async function persistSession(ctx, record, session) {
+  if (session) requireSession(session);
   const binding = sessionIdentity(ctx,record.config);
   for (let i = 0; i < 3; i++) {
     const current = await readAccount(ctx,record.account.id);
@@ -115,7 +134,8 @@ export async function persistAgentSession(ctx, record, session) {
       throw new InputError(409,"账号认证或网络配置变化，未保存旧会话");
     const fields = {...current.credential.fields};
     if (session) fields.balanceSession = JSON.stringify({
-      identity:binding,cookie:session.cookie,userId:session.userId,expiresAt:session.expiresAt,
+      identity:binding,userId:session.userId,expiresAt:session.expiresAt,
+      ...(session.accessToken ? {accessToken:session.accessToken} : {cookie:session.cookie}),
       ...(session.cookiePath ? {cookiePath:session.cookiePath} : {})
     });
     else delete fields.balanceSession;
@@ -125,7 +145,7 @@ export async function persistAgentSession(ctx, record, session) {
   throw new InputError(409,"登录会话保存发生并发冲突，未重新登录");
 }
 /** @param {import("./common.mjs").Context} ctx */
-export async function forgetAgentSession(ctx, record) {
+export async function forgetSession(ctx, record) {
   for(let i=0;i<3;i++){
     const current=await readAccount(ctx,record.account.id);
     if(current.credential.fields.balanceSession!==record.credential.fields.balanceSession)return;
