@@ -23,7 +23,7 @@ Router2API 通用 New API 签到插件，支持账号管理、自动签到、余
 | 认证方式 | 登录信息 | 签到方式 | 余额更新 |
 | --- | --- | --- | --- |
 | Cookie / CK | Cookie + User ID | 调用 `/api/user/checkin` | 签到后更新或手动刷新 |
-| 账号密码 | 用户名或邮箱 + 密码 | 登录后携带 Cookie 或 Bearer 调用 `/api/user/checkin` | 复用登录会话 |
+| 账号密码 | 用户名或邮箱 + 密码 | 登录明确返回已签到时直接确认，否则携带 Cookie 或 Bearer 调用 `/api/user/checkin` | 复用登录会话 |
 
 所有账号统一为 New API，添加时填写实际 HTTPS 站点地址。
 
@@ -31,11 +31,12 @@ Cookie 使用请求头 Cookie，User ID 使用请求头 New-Api-User。User-Agen
 
 密码模式通过 `/api/user/login` 获取认证信息，无需手填 Cookie，兼容以下响应：
 
-- 旧版：`data.id` 与响应头中的 session Cookie。
+- 旧版：`data.id` 与响应头中的 session Cookie；`access_token` 为 null、空字符串或缺失时按 Cookie 会话处理。
 - 新版：`data.user.id` 与 `data.access_token`，使用 `Authorization: Bearer …` 发送后续请求；有 `data.access_expires_at` 时按其有效期校验。
 
-登录完成后必须调用 `/api/user/checkin`，只根据签到接口结果记录成功。登录响应中的 `checked_in` 等旧字段不作为签到成功依据。
-站点必须提供通用签到接口；要求验证码、二次验证或加密密码的登录版本会显示错误，不继续提交签到。
+登录响应为 HTTP 2xx、`success: true` 且 `data.checked_in: true`（兼容 `data.check_in: true`）时，记录「今日已签到」，无需再次发送签到 POST；即使没有可复用会话，也保留上游明确确认的签到结果。
+没有明确的已签到标志时，登录后继续调用 `/api/user/checkin`，按签到接口结果记录成功。仅登录成功、标志为 false 或字符串 `"true"` 都不当作已签到。
+要求验证码、二次验证或加密密码的登录版本会显示错误，不继续提交签到。
 
 旧 AnyRouter、AgentRouter 配置自动按通用 New API 读取，保留原地址、认证方式和凭据，下次保存时统一 `siteType`。兼容已有 Cookie 登录会话和已确认的签到记录。
 所有站点继续使用同一套 acw_sc__v2 验证，不执行远端挑战脚本。

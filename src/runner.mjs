@@ -83,7 +83,7 @@ export async function runOne(ctx, accountId, { automatic = false, acknowledgeUnc
     await renew(ctx, lease);
     if (gate) await renew(ctx, gate);
     dispatched = true;
-    let session = null;
+    let session = null, confirmedByLogin = false, response;
     let checkinConfig = prepared.config;
     if (passwordAuth(record.config)) {
       const {route:loginRoute,...loginSpec} = loginRequest(prepared.config);
@@ -93,7 +93,7 @@ export async function runOne(ctx, accountId, { automatic = false, acknowledgeUnc
       try { loginData = exactJson(loginResponse.bodyText); } catch {}
       if (!businessAccepted(loginResponse) || loginData?.error != null && loginData.error !== false ||
           loginData?.data?.require_2fa || loginData?.data?.requires_2fa || loginData?.data?.two_factor_required ||
-          loginData?.require_2fa || result.status === "Challenge") {
+          loginData?.require_2fa || !["Success","Already"].includes(result.status)) {
         const status = result.status === "Challenge" || loginData?.data?.require_2fa || loginData?.data?.requires_2fa ||
           loginData?.data?.two_factor_required || loginData?.require_2fa ? "Challenge"
           : ["AuthExpired","RateLimited","Uncertain"].includes(result.status) ? result.status : "Failed";
@@ -102,25 +102,34 @@ export async function runOne(ctx, accountId, { automatic = false, acknowledgeUnc
         await renew(ctx,lease);await persist(ctx,record,outcome,null,attemptId);
         return outcome;
       }
+      confirmedByLogin = (loginData?.data?.checked_in ?? loginData?.data?.check_in) === true;
       try {
         session = loginSession(prepared.config,loginResponse);
         const path = ctx.url.parse(record.config.baseUrl).path.replace(/\/$/,"") + "/api/user/checkin";
-        requireSession(session,path);
+        if (!confirmedByLogin) requireSession(session,path);
       } catch (error) {
-        outcome = finish("Failed",errorMessage(error)+"\n"+result.message,{httpStatus:result.httpStatus});
-        await renew(ctx,lease);await persist(ctx,record,outcome,null,attemptId);
-        return outcome;
+        if (!confirmedByLogin) {
+          outcome = finish("Failed",errorMessage(error)+"\n"+result.message,{httpStatus:result.httpStatus});
+          await renew(ctx,lease);await persist(ctx,record,outcome,null,attemptId);
+          return outcome;
+        }
       }
-      await renew(ctx,lease);
-      record.credential.fields.balanceSession = await persistSession(ctx,record,session);
-      await renew(ctx,lease);if(gate)await renew(ctx,gate);
-      if (!(await ctx.http.approvedOrigins()).includes(origin)) throw new InputError(403,"站点 origin 已撤销，未发送签到");
-      checkinConfig = {...prepared.config,...session};
+      if (confirmedByLogin) response = loginResponse;
+      else {
+        await renew(ctx,lease);
+        record.credential.fields.balanceSession = await persistSession(ctx,record,session);
+        await renew(ctx,lease);if(gate)await renew(ctx,gate);
+        if (!(await ctx.http.approvedOrigins()).includes(origin)) throw new InputError(403,"站点 origin 已撤销，未发送签到");
+        checkinConfig = {...prepared.config,...session};
+      }
     }
-    if (session) requireSession(session,ctx.url.parse(record.config.baseUrl).path.replace(/\/$/,"") + "/api/user/checkin");
-    const {route, ...spec} = requestFor(checkinConfig);
-    const response = await client.request(spec);
+    if (!confirmedByLogin) {
+      if (session) requireSession(session,ctx.url.parse(record.config.baseUrl).path.replace(/\/$/,"") + "/api/user/checkin");
+      const {route, ...spec} = requestFor(checkinConfig);
+      response = await client.request(spec);
+    }
     const interpreted = interpret(response);
+    if (confirmedByLogin) interpreted.status = "Already";
     outcome = finish(interpreted.status, interpreted.message, { httpStatus: interpreted.httpStatus });
     if(passwordAuth(record.config)&&outcome.status==="AuthExpired")await forgetSession(ctx,record);
     const sameDay = day(Date.parse(startedAt)) === day();
@@ -131,6 +140,15 @@ export async function runOne(ctx, accountId, { automatic = false, acknowledgeUnc
     } catch (error) {
       if (cancelled(error)) throw error;
       outcome.warning = errorMessage(error);
+    }
+    if (confirmedByLogin && session && !outcome.warning) {
+      try {
+        await renew(ctx,lease);
+        record.credential.fields.balanceSession = await persistSession(ctx,record,session);
+      } catch (error) {
+        if (cancelled(error)) throw error;
+        outcome.warning = errorMessage(error);
+      }
     }
     const accepted = (
       ["Success","Already"].includes(outcome.status) ||

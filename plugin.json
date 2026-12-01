@@ -3,7 +3,7 @@
   "id": "js-checkin",
   "name": "中转站签到",
   "description": "通用 New API 签到管理，支持 Cookie 与 Bearer 登录会话，每天 10:10 UTC+8 统一签到、余额查询、API 令牌管理与 JSON 配置。",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "runtime": "jint",
   "hostApi": "1",
   "format": "esm-bundle",

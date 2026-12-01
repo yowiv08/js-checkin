@@ -80,12 +80,88 @@ for (const route of ["direct","pool"]) test(`New API ${route} 新版登录后携
   assert.ok(!JSON.stringify([result,f.logs,f.progress,listed,a.credential.fields.lastResult,a.credential.fields.config]).includes(accessToken));
 });
 
-test("登录返回 checked_in 或成功标志后仍必须执行 checkin，签到失败不能标成成功",async()=>{
+test("登录未明确确认已签到时仍必须执行 checkin，签到失败不能标成成功",async()=>{
   const f=fixture(),a=f.seed("NewAPI",credentials);
-  f.handler=async spec=>spec.url.endsWith("/api/user/login")?bearer({checked_in:true}):response({success:false,message:"签到功能未启用"});
+  f.handler=async spec=>spec.url.endsWith("/api/user/login")?bearer({checked_in:false}):response({success:false,message:"签到功能未启用"});
   const result=await runOne(f.ctx(),a.id);
   assert.equal(result.status,"Failed");assert.equal(a.credential.fields.lastSuccessDay,undefined);
   assert.deepEqual(f.calls.map(r=>new URL(r.url).pathname),["/api/user/login","/api/user/checkin"]);
+});
+
+for (const access_token of [null, "", undefined]) test(`空 access_token ${String(access_token)} 回退 Cookie，会话仍用于通用签到`,async()=>{
+  const f=fixture(),a=f.seed("NewAPI",credentials);
+  f.handler=async spec=>{
+    if(spec.url.endsWith("/api/user/login")){
+      const reply=response({success:true,data:{id:uid,access_token,checked_in:false}});
+      reply.headers={"set-cookie":["session=COOKIE_LOGIN_TEST; Path=/"]};return reply;
+    }
+    assert.ok(spec.url.endsWith("/api/user/checkin"));
+    assert.equal(spec.headers.cookie,"session=COOKIE_LOGIN_TEST");assert.equal(spec.headers.authorization,undefined);
+    return response({success:true});
+  };
+  assert.equal((await runOne(f.ctx(),a.id)).status,"Success");
+  assert.equal(f.calls.length,2);assert.equal(a.credential.fields.lastSuccessDay,day());
+});
+
+for (const field of ["checked_in","check_in"]) for (const withCookie of [false,true])
+  test(`登录 ${field}=true 且 access_token=null 确认已签到，Cookie ${withCookie} 不影响成功`,async()=>{
+    const f=fixture(),a=f.seed("NewAPI",{...credentials,queryBalance:true,baseUrl:"https://generic.example"});
+    a.credential.fields.balance=JSON.stringify({state:"Fresh",snapshot:{amount:"25",unit:"USD",quota:"12500000"}});
+    f.handler=async spec=>{
+      if(spec.url.endsWith("/api/user/login")){
+        const reply=response({success:true,message:"",data:{id:uid,access_token:null,[field]:true,quota:0}});
+        if(withCookie)reply.headers={"set-cookie":["session=CONFIRMED_TEST; Path=/api/user/self"]};
+        return reply;
+      }
+      assert.equal(spec.method,"GET","已签到不得发送第二次 POST");
+      if(spec.url.endsWith("/api/status"))return response({success:true,data:{quota_display_type:"USD",quota_per_unit:500000}});
+      assert.equal(spec.headers.cookie,"session=CONFIRMED_TEST");
+      return response({success:true,data:{quota:12500000}});
+    };
+    const result=await runBatch(f.ctx(),[a.id]);
+    assert.equal(result.results[0].status,"Already");assert.equal(result.summary.Already,1);
+    assert.equal(a.credential.fields.lastSuccessDay,day());assert.equal(JSON.parse(a.credential.fields.lastResult).status,"Already");
+    assert.equal(JSON.parse(a.credential.fields.balance).snapshot.amount,"25","登录 DTO 的零额度不能覆盖余额");
+    assert.equal(JSON.parse(a.credential.fields.balance).state,withCookie?"Fresh":"Stale");
+    assert.equal(f.calls.filter(r=>r.method==="POST").length,1);
+    const count=f.requests.length;assert.equal((await runOne(f.ctx(),a.id)).status,"Skipped");assert.equal(f.requests.length,count);
+    assert.equal((await plugin.listAccounts(f.ctx())).body.accounts[0].lastResult.status,"Already");
+    assert.doesNotMatch(JSON.stringify([result,f.logs,a.credential.fields.lastResult]),/CONFIRMED_TEST/);
+  });
+
+test("Bearer 登录明确确认已签到时保存会话，但不重复调用签到接口",async()=>{
+  const f=fixture(),a=f.seed("NewAPI",credentials);
+  f.handler=async spec=>{assert.ok(spec.url.endsWith("/api/user/login"));return bearer({checked_in:true});};
+  assert.equal((await runOne(f.ctx(),a.id)).status,"Already");assert.equal(f.calls.length,1);
+  assert.equal(readSession(f.ctx(),await readAccount(f.ctx(),a.id)).accessToken,accessToken);
+  assert.equal(a.credential.fields.lastSuccessDay,day());
+});
+
+for (const checked_in of [false,"true",1,null,undefined]) test(`登录 checked_in=${String(checked_in)} 不冒充已签到`,async()=>{
+  const f=fixture(),a=f.seed("NewAPI",credentials);
+  f.handler=async spec=>spec.url.endsWith("/api/user/login")?bearer({checked_in}):response({success:false,message:"checkin rejected"});
+  assert.equal((await runOne(f.ctx(),a.id)).status,"Failed");assert.equal(f.calls.length,2);
+  assert.equal(a.credential.fields.lastSuccessDay,undefined);
+});
+
+for (const [label,reply,status] of [
+  ["业务失败",response({success:false,data:{checked_in:true}}),"Failed"],
+  ["业务错误",response({success:true,error:"denied",data:{checked_in:true}}),"Failed"],
+  ["HTTP 错误",response({success:true,data:{checked_in:true}},500),"Uncertain"],
+  ["二次验证",response({success:true,data:{checked_in:true,require_2fa:true}}),"Challenge"]
+]) test(`登录${label}不能因 checked_in=true 记录成功`,async()=>{
+  const f=fixture(),a=f.seed("NewAPI",credentials);f.handler=async()=>reply;
+  assert.equal((await runOne(f.ctx(),a.id)).status,status);assert.equal(f.calls.length,1);
+  assert.equal(a.credential.fields.lastSuccessDay,undefined);
+});
+
+test("登录已确认后，会话保存冲突不能抹掉成功记录或重发 POST",async()=>{
+  const f=fixture(),a=f.seed("NewAPI",credentials);
+  f.handler=async()=>bearer({checked_in:true});
+  f.casHook=async(_,__,credential)=>{if(credential.fields.balanceSession)a.version++;};
+  const result=await runOne(f.ctx(),a.id);
+  assert.equal(result.status,"Already");assert.match(result.warning,/并发冲突/);
+  assert.equal(a.credential.fields.lastSuccessDay,day());assert.equal(f.calls.length,1);
 });
 
 test("Bearer 登录后的签到超时保留未确认，重复运行不重放登录或签到",async()=>{

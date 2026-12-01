@@ -13,7 +13,7 @@ export function loginSession(config, response) {
     throw new InputError(502, "登录未成功，未发送签到请求");
   const userId = data.user?.id ?? data.id;
   if (!validUserId(userId)) throw new InputError(502, "登录响应缺少有效 User ID，未发送签到请求");
-  if (data.access_token !== undefined) {
+  if (data.access_token != null && data.access_token !== "") {
     if (!validToken(data.access_token) || data.token_type !== undefined &&
         (typeof data.token_type !== "string" || data.token_type.toLowerCase() !== "bearer"))
       throw new InputError(502, "登录响应中的 Bearer 令牌无效，未发送签到请求");

@@ -1,6 +1,6 @@
 {
   "name": "router2api-js-checkin",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "private": true,
   "type": "module",
   "description": "Router2API 通用 New API 签到管理",
